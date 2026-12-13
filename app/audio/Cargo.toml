@@ -1,0 +1,28 @@
+[package]
+name = "selah-audio"
+description = "selah's audio engine: gapless, bit-perfect where the device allows it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+selah-protocol.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+cpal = "0.18"
+opus-decoder = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+rtrb = "0.4"
+rubato = "5.1"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "aiff", "alac", "caf", "flac", "isomp4", "mkv", "mp2", "mp3", "ogg", "pcm", "vorbis", "wav", "all-meta", "opt-simd"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

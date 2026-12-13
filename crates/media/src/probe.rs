@@ -146,11 +146,14 @@ fn describe_audio(p: &AudioCodecParameters, language: Option<String>) -> AudioSt
         n @ ("flac" | "alac" | "truehd" | "mlp" | "wavpack" | "ape") => (n, true),
         n => (n, false),
     };
+    // symphonia leaves ALAC's depth in the codec's own header.
+    let alac_header = p.extra_data.as_deref().filter(|_| codec == "alac");
+    let alac_bits = alac_header.and_then(|header| header.get(5)).map(|&bits| u32::from(bits));
     AudioStream {
         codec: codec.into(),
         lossless,
         sample_rate: p.sample_rate,
-        bits_per_sample: p.bits_per_sample.or(p.bits_per_coded_sample).filter(|_| lossless),
+        bits_per_sample: alac_bits.or(p.bits_per_sample).or(p.bits_per_coded_sample).filter(|_| lossless),
         channels: p.channels.as_ref().map(|c| c.count() as u32),
         language,
     }

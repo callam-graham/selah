@@ -1,0 +1,29 @@
+# The desktop and Android app. A workspace of its own, so its GUI and
+# audio-device dependencies stay out of the server's Cargo.lock.
+[workspace]
+resolver = "3"
+members = ["audio"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/callam-graham/selah"
+rust-version = "1.98"
+
+[workspace.dependencies]
+selah-audio = { path = "audio" }
+selah-protocol = { path = "../crates/protocol" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "env-filter"] }
+
+# Decoding and resampling unoptimised is too slow to keep a device fed.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true
