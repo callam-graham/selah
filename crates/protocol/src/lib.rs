@@ -316,6 +316,21 @@ pub struct ScanStatus {
     pub last_finished: Option<u64>,
     /// Problems from the last scan, one line each.
     pub problems: Vec<String>,
+    /// Disks in libraries that are not there, whose items are kept until they are forgotten.
+    #[serde(default)]
+    pub away: Vec<AwayDisk>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AwayDisk {
+    pub library_id: String,
+    pub library_name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ForgetDisk {
+    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

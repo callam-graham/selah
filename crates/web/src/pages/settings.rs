@@ -3,7 +3,9 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use selah_protocol::player::{AudioSettings, GainMode};
-use selah_protocol::{LibraryKind, NewUser, PasswordChange, PodcastResult, ScanStatus, User};
+use selah_protocol::{
+    AwayDisk, Library, LibraryKind, NewUser, PasswordChange, PodcastResult, ScanStatus, User,
+};
 
 use crate::widgets::ErrorNote;
 use crate::{Session, api, native};
@@ -158,6 +160,16 @@ fn Scanning() -> impl IntoView {
             TimeoutFuture::new(2000).await;
         }
     });
+    let forget = move |disk: AwayDisk| {
+        let question = format!(
+            "Forget the disk at {}? Its items are removed from {}. No files are touched.",
+            disk.path, disk.library_name
+        );
+        if window().confirm_with_message(&question) == Ok(true) {
+            spawn_local(async move { error.set(api::forget_disk(disk).await.err()) });
+        }
+    };
+    let away = Memo::new(move |_| status.with(|s| s.away.clone()));
     view! {
         <section>
             <h2>"Libraries"</h2>
@@ -176,6 +188,26 @@ fn Scanning() -> impl IntoView {
                 "Scan now"
             </button>
             {move || error.get().map(|message| view! { <ErrorNote message /> })}
+            <Show when=move || away.with(|a| !a.is_empty())>
+                <p class="hint">"These disks are away. Their items are kept until they are back."</p>
+                <ul class="rows">
+                    {move || {
+                        away.get()
+                            .into_iter()
+                            .map(|disk| {
+                                view! {
+                                    <li class="row">
+                                        <span></span>
+                                        <span>{disk.path.clone()} " " <small>{disk.library_name.clone()}</small></span>
+                                        <button on:click=move |_| forget(disk.clone())>"Forget"</button>
+                                    </li>
+                                }
+                            })
+                            .collect_view()
+                    }}
+                </ul>
+            </Show>
+            <LeftOut />
             <Show when=move || status.with(|s| !s.problems.is_empty())>
                 <details>
                     <summary>{move || format!("Problems ({})", status.with(|s| s.problems.len()))}</summary>
@@ -185,6 +217,57 @@ fn Scanning() -> impl IntoView {
                 </details>
             </Show>
         </section>
+    }
+}
+
+/// Libraries that are no longer in the configuration, and what is kept of them.
+#[component]
+fn LeftOut() -> impl IntoView {
+    let version = RwSignal::new(0);
+    let libraries = LocalResource::new(move || {
+        version.track();
+        api::left_out_libraries()
+    });
+    let error = RwSignal::new(None::<String>);
+    let forget = move |library: Library| {
+        let question = format!(
+            "Forget {}? What was watched and heard in it, and its podcast subscriptions, cannot be brought back. \
+             No files are touched.",
+            library.name
+        );
+        if window().confirm_with_message(&question) != Ok(true) {
+            return;
+        }
+        spawn_local(async move {
+            error.set(api::forget_library(&library.id).await.err());
+            version.update(|v| *v += 1);
+        });
+    };
+    let found = move || libraries.get().and_then(Result::ok).unwrap_or_default();
+    view! {
+        <Show when=move || !found().is_empty()>
+            <p class="hint">"These are not in the server's configuration. They are kept in case they come back."</p>
+            <ul class="rows">
+                {move || {
+                    found()
+                        .into_iter()
+                        .map(|library| {
+                            view! {
+                                <li class="row">
+                                    <span></span>
+                                    <span>
+                                        {library.name.clone()} " "
+                                        <small>{format!("{} · items: {}", library.kind.default_name(), library.item_count)}</small>
+                                    </span>
+                                    <button on:click=move |_| forget(library.clone())>"Forget"</button>
+                                </li>
+                            }
+                        })
+                        .collect_view()
+                }}
+            </ul>
+        </Show>
+        {move || error.get().map(|message| view! { <ErrorNote message /> })}
     }
 }
 

@@ -10,6 +10,9 @@ Each library has one kind and one directory:
 selah-server --library movies=/srv/media/Movies --library "movies:Kids' Films=/srv/media/Kids" ...
 ```
 
+Other disks may be mounted, or linked to, inside it. While one is away its items
+stay, and the settings page offers to forget it.
+
 In any name, `[tmdbid-438631]`, `[imdbid-tt1160419]`, `[tvdbid-79126]` or `[tvmazeid-179]`
 says exactly which work is meant, for when the title and year are not enough.
 

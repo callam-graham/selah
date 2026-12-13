@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,38 +72,70 @@ impl ScannedItem {
     }
 }
 
+/// What the previous scan of a library found.
+#[derive(Debug, Default)]
+pub struct Known {
+    pub files: HashMap<PathBuf, FileRecord>,
+    /// [`Scan::disks`] and [`Scan::away`].
+    pub disks: Vec<PathBuf>,
+}
+
 #[derive(Debug, Default)]
 pub struct Scan {
     /// Parents come before their children.
     pub items: Vec<ScannedItem>,
     /// Files that were skipped, and why.
     pub problems: Vec<String>,
+    /// Directories in the library that are on another filesystem than the one around them.
+    pub disks: Vec<PathBuf>,
+    /// Those that were, and have nothing in them now. Their files are taken to be as they were.
+    pub away: Vec<PathBuf>,
 }
 
-/// Scan the library at `root`. `known` holds the files of the previous scan.
+/// Scan the library at `root`.
 ///
 /// A root that is missing or has nothing in it is an error rather than an
 /// empty library: it is far more likely to be a disk that is not mounted.
 /// Likewise, files in a folder that cannot be read are taken to be as they were.
-pub fn scan(kind: LibraryKind, root: &Path, known: &HashMap<PathBuf, FileRecord>) -> io::Result<Scan> {
+pub fn scan(kind: LibraryKind, root: &Path, known: &Known) -> io::Result<Scan> {
     let mut scan = Scan::default();
     let wanted: fn(&Path) -> bool = match kind {
         LibraryKind::Movies | LibraryKind::Shows | LibraryKind::HomeVideos => probe::is_video,
         LibraryKind::Music | LibraryKind::Podcasts | LibraryKind::Audiobooks => probe::is_audio,
     };
-    if std::fs::read_dir(root)?.next().is_none() {
+    std::fs::read_dir(root)?;
+    if is_bare(root) {
         return Err(io::Error::other("the directory is empty; is the disk mounted?"));
     }
     let skip_extras = matches!(kind, LibraryKind::Movies | LibraryKind::Shows);
-    let (mut paths, unread) = walk(root, wanted, skip_extras, &mut scan.problems);
+    let Walk { files: mut paths, mut unread, disks } = walk(root, wanted, skip_extras, &mut scan.problems);
+    scan.disks = disks;
+    for disk in known.disks.iter().filter(|d| d.starts_with(root)) {
+        if scan.disks.contains(disk) {
+            continue;
+        }
+        let held = known.files.keys().any(|path| path.starts_with(disk));
+        if held && is_bare(disk) {
+            scan.problems.push(format!(
+                "{}: there was a disk here, and now there is nothing. Is it mounted? Its items are kept",
+                disk.strip_prefix(root).unwrap_or(disk).display()
+            ));
+            scan.away.push(disk.clone());
+        } else if unread.iter().any(|place| disk.starts_with(place)) {
+            scan.disks.push(disk.clone());
+        }
+    }
+    unread.extend(scan.away.iter().cloned());
     let found: HashSet<&PathBuf> = paths.iter().collect();
-    let hidden: Vec<PathBuf> = known
+    // Out of reach, so there is no use in looking at them.
+    let hidden: HashSet<PathBuf> = known
+        .files
         .keys()
         .filter(|path| !found.contains(path) && unread.iter().any(|place| path.starts_with(place)))
         .cloned()
         .collect();
-    paths.extend(hidden);
-    let files: Vec<Entry> = probe_all(root, paths, known, &mut scan.problems);
+    paths.extend(hidden.iter().cloned());
+    let files: Vec<Entry> = probe_all(root, paths, &known.files, &hidden, &mut scan.problems);
 
     match kind {
         LibraryKind::Movies => movies(root, files, &mut scan),
@@ -130,15 +163,29 @@ impl Entry {
     }
 }
 
-/// The wanted files, and the places that could not be read.
-fn walk(
-    root: &Path,
-    wanted: fn(&Path) -> bool,
-    skip_extras: bool,
-    problems: &mut Vec<String>,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let mut out = Vec::new();
-    let mut unread = Vec::new();
+/// Whether there is nothing in a directory, or no directory. Hidden files do not
+/// count: some people mark the place of a disk with one.
+fn is_bare(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().all(|e| e.file_name().to_string_lossy().starts_with('.')),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+#[derive(Default)]
+struct Walk {
+    /// The wanted files.
+    files: Vec<PathBuf>,
+    /// The places that could not be read.
+    unread: Vec<PathBuf>,
+    /// See [`Scan::disks`]. Not those with nothing in them.
+    disks: Vec<PathBuf>,
+}
+
+fn walk(root: &Path, wanted: fn(&Path) -> bool, skip_extras: bool, problems: &mut Vec<String>) -> Walk {
+    let mut out = Walk::default();
+    // The filesystems of the directories from the root down to where the walk is.
+    let mut filesystems: Vec<u64> = Vec::new();
     let entries =
         walkdir::WalkDir::new(root).follow_links(true).sort_by_file_name().into_iter().filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
@@ -151,18 +198,32 @@ fn walk(
             Ok(e) if e.file_type().is_file() && wanted(e.path()) => {
                 let stem = e.path().file_stem().unwrap_or_default().to_string_lossy();
                 if !(skip_extras && names::is_extra_file(&stem)) {
-                    out.push(e.into_path());
+                    out.files.push(e.into_path());
                 }
+            }
+            Ok(e) if e.file_type().is_dir() => {
+                filesystems.truncate(e.depth());
+                let around = filesystems.last().copied();
+                let here = std::fs::metadata(e.path()).map(|m| m.dev());
+                if let Err(error) = &here {
+                    problems.push(format!("{}: {error}", e.path().display()));
+                    out.unread.push(e.path().to_owned());
+                }
+                let here = here.ok().or(around).unwrap_or_default();
+                if around.is_some_and(|around| around != here) && !is_bare(e.path()) {
+                    out.disks.push(e.into_path());
+                }
+                filesystems.push(here);
             }
             Ok(_) => {}
             Err(error) => {
                 // Without a path, it could have been anywhere.
-                unread.push(error.path().unwrap_or(root).to_owned());
+                out.unread.push(error.path().unwrap_or(root).to_owned());
                 problems.push(error.to_string());
             }
         }
     }
-    (out, unread)
+    out
 }
 
 /// Probe on several threads: the time goes on waiting for a disk or a network share.
@@ -170,6 +231,7 @@ fn probe_all(
     root: &Path,
     paths: Vec<PathBuf>,
     known: &HashMap<PathBuf, FileRecord>,
+    hidden: &HashSet<PathBuf>,
     problems: &mut Vec<String>,
 ) -> Vec<Entry> {
     let next = AtomicUsize::new(0);
@@ -179,7 +241,8 @@ fn probe_all(
         for _ in 0..threads.min(paths.len()) {
             s.spawn(|| {
                 while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let result = record(path, known);
+                    let kept = known.get(path).filter(|_| hidden.contains(path));
+                    let result = kept.cloned().map_or_else(|| record(path, known), Ok);
                     results.lock().expect("no panics while held").push((path, result));
                 }
             });
@@ -607,7 +670,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, vec![b'x'; n + 1]).unwrap();
         }
-        (scan(kind, dir.path(), &HashMap::new()).unwrap(), dir)
+        (scan(kind, dir.path(), &Known::default()).unwrap(), dir)
     }
 
     fn outline(scan: &Scan) -> Vec<String> {
@@ -757,8 +820,56 @@ mod tests {
     #[test]
     fn an_empty_or_missing_root_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(scan(LibraryKind::Movies, dir.path(), &HashMap::new()).is_err());
-        assert!(scan(LibraryKind::Movies, &dir.path().join("gone"), &HashMap::new()).is_err());
+        assert!(scan(LibraryKind::Movies, dir.path(), &Known::default()).is_err());
+        assert!(scan(LibraryKind::Movies, &dir.path().join("gone"), &Known::default()).is_err());
+    }
+
+    fn known(scan: &Scan) -> Known {
+        let files = scan.items.iter().filter_map(|i| i.file.clone()).map(|f| (f.path.clone(), f)).collect();
+        Known { files, disks: scan.disks.iter().chain(&scan.away).cloned().collect() }
+    }
+
+    #[test]
+    fn a_disk_that_is_away_keeps_its_files() {
+        let (first, dir) = library(
+            LibraryKind::Movies,
+            &["Big Disk/Alien (1979).mkv", "Small/Heat (1995).mkv", "Up (2009).mkv"],
+        );
+        let (disk, film) = (dir.path().join("Big Disk"), dir.path().join("Big Disk/Alien (1979).mkv"));
+        let mut before = known(&first);
+        std::fs::remove_file(&film).unwrap();
+        std::fs::remove_file(dir.path().join("Small/Heat (1995).mkv")).unwrap();
+
+        // An ordinary folder that was emptied was emptied.
+        let scanned = |known: &Known| scan(LibraryKind::Movies, dir.path(), known).unwrap();
+        assert_eq!(outline(&scanned(&before)), ["Up (2009)"]);
+
+        before.disks = vec![disk.clone()];
+        std::fs::write(disk.join(".not-mounted"), "").unwrap();
+        let away = scanned(&before);
+        assert_eq!(outline(&away), ["Alien (1979)", "Up (2009)"]);
+        assert_eq!((away.away.as_slice(), away.problems.len()), ([disk.clone()].as_slice(), 1));
+        // It stays so from one scan to the next, and without its directory.
+        std::fs::remove_dir_all(&disk).unwrap();
+        assert_eq!(outline(&scanned(&known(&away))), ["Alien (1979)", "Up (2009)"]);
+
+        // Back, with another film on it: the one that is missing was deleted.
+        std::fs::create_dir(&disk).unwrap();
+        std::fs::write(disk.join("Solaris (1972).mkv"), "x").unwrap();
+        let back = scanned(&known(&away));
+        assert_eq!(outline(&back), ["Solaris (1972)", "Up (2009)"]);
+        assert!(back.away.is_empty());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn notices_other_filesystems() {
+        let (_, dir) = library(LibraryKind::Movies, &["Folder/Alien (1979).mkv"]);
+        let disk = dir.path().join("Disk");
+        // Always a filesystem of its own, and always with something in it.
+        std::os::unix::fs::symlink("/proc/tty", &disk).unwrap();
+        let scan = scan(LibraryKind::Movies, dir.path(), &Known::default()).unwrap();
+        assert_eq!(scan.disks, [disk]);
     }
 
     /// A link to itself cannot be read by anyone, not even by root, who may read all else.
@@ -777,8 +888,7 @@ mod tests {
             LibraryKind::Movies,
             &["Alien (1979)/Alien (1979).mkv", "Heat (1995).mkv", "Solaris (1972).mkv"],
         );
-        let known: HashMap<_, _> =
-            first.items.iter().filter_map(|i| i.file.clone()).map(|f| (f.path.clone(), f)).collect();
+        let known = known(&first);
         make_unreadable(&dir.path().join("Alien (1979)"));
         make_unreadable(&dir.path().join("Heat (1995).mkv"));
         std::fs::remove_file(dir.path().join("Solaris (1972).mkv")).unwrap();
@@ -788,7 +898,7 @@ mod tests {
         assert_eq!(second.items[0].key, first.items[0].key);
         assert!(second.problems.len() >= 2, "{:?}", second.problems);
         // What was never read is not made up.
-        assert!(scan(LibraryKind::Movies, dir.path(), &HashMap::new()).unwrap().items.is_empty());
+        assert!(scan(LibraryKind::Movies, dir.path(), &Known::default()).unwrap().items.is_empty());
     }
 
     #[test]
@@ -796,7 +906,7 @@ mod tests {
         let (first, dir) = library(LibraryKind::Movies, &["Alien (1979).mkv"]);
         let mut record = first.items[0].file.clone().unwrap();
         record.media.duration_ms = Some(1234);
-        let known = HashMap::from([(record.path.clone(), record)]);
+        let known = Known { files: HashMap::from([(record.path.clone(), record)]), disks: Vec::new() };
         let second = scan(LibraryKind::Movies, dir.path(), &known).unwrap();
         assert_eq!(second.items[0].file.as_ref().unwrap().media.duration_ms, Some(1234));
     }

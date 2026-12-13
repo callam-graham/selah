@@ -8,9 +8,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use selah_metadata::Providers;
+use selah_protocol::Progress;
 use selah_server::config::LibraryConfig;
 use selah_server::scanner::{self, Scanner};
-use selah_server::store::{Row, Store};
+use selah_server::store::{Art, Row, Store};
 use selah_server::{App, AppState, auth, router};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -133,6 +134,15 @@ impl Server {
 
     async fn get(&self, uri: &str, auth: &str) -> Reply {
         self.send("GET", uri, &[("authorization", auth)], None).await
+    }
+
+    /// As after a start without one of the libraries.
+    async fn leave_out(&mut self, id: &str) {
+        self.router = Router::new();
+        let app = Arc::get_mut(&mut self.app).expect("nothing else uses it");
+        app.libraries.retain(|l| l.id != id);
+        app.store.adopt_libraries(&mut app.libraries).await.unwrap();
+        self.router = router(self.app.clone(), None).unwrap();
     }
 
     async fn find(&self, title: &str, auth: &str) -> Value {
@@ -322,6 +332,58 @@ async fn adopt(store: &mut Store, specs: &[&str]) -> Vec<String> {
     let mut libraries: Vec<LibraryConfig> = specs.iter().map(|s| s.parse().unwrap()).collect();
     store.adopt_libraries(&mut libraries).await.unwrap();
     libraries.into_iter().map(|l| l.id).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forgetting_a_disk_and_a_library() {
+    let mut s = server().await;
+    let (auth, _) = s.login("admin", "correct horse").await;
+    let headers = [("authorization", auth.as_str())];
+    let id = s.find("Alien", &auth).await["id"].as_str().unwrap().to_owned();
+    let progress = json!({"position_ms": 60_000, "finished": false});
+    s.send("POST", &format!("/api/items/{id}/progress"), &headers, Some(progress)).await;
+    let total = async |s: &Server| s.get("/api/libraries/movies/items", &auth).await.json()["total"].clone();
+
+    // The film's folder was a disk, and is not mounted.
+    let disk = s.dir.path().join("media/Movies/Alien (1979)");
+    s.app.store.set_disks("movies", std::slice::from_ref(&disk), &[]).await.unwrap();
+    std::fs::remove_dir_all(&disk).unwrap();
+    for _ in 0..2 {
+        scanner::scan_all(&s.app, true).await;
+        assert_eq!(total(&s).await, 2);
+    }
+    let status = s.get("/api/scan", &auth).await.json();
+    assert_eq!(status["away"][0]["path"], disk.to_str().unwrap());
+
+    let forget = json!({"path": status["away"][0]["path"]});
+    let reply = s.send("POST", "/api/libraries/movies/forget-disk", &headers, Some(forget)).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED);
+    // A scan that was under way does not bring it back.
+    s.app.store.set_disks("movies", &[], std::slice::from_ref(&disk)).await.unwrap();
+    scanner::scan_all(&s.app, true).await;
+    assert_eq!(total(&s).await, 1);
+    assert_eq!(s.get("/api/scan", &auth).await.json()["away"], json!([]));
+
+    // A library in use is not forgotten; one that was left out is, with its artwork.
+    let uri = "/api/left-out-libraries/movies";
+    assert_eq!(s.send("DELETE", uri, &headers, None).await.status, StatusCode::NOT_FOUND);
+    let film = s.find("The Thing", &auth).await["id"].as_str().unwrap().to_owned();
+    let place = Progress { position_ms: 60_000, finished: false, updated_at: 1 };
+    s.app.store.set_progress("someone", &film, place).await.unwrap();
+    let mut row = s.app.store.item(&film).await.unwrap().unwrap();
+    let art = s.app.artwork_dir().join("x.jpg");
+    write(&art, b"jpeg");
+    row.poster = Some(Art::Downloaded("x.jpg".into()));
+    s.app.store.put_items(&[row]).await.unwrap();
+    s.leave_out("movies").await;
+    let left_out = s.get("/api/left-out-libraries", &auth).await.json();
+    assert_eq!(left_out, json!([{"id": "movies", "name": "Movies", "kind": "movies", "item_count": 1}]));
+    assert_eq!(s.send("DELETE", uri, &headers, None).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.get("/api/left-out-libraries", &auth).await.json(), json!([]));
+    assert!(!art.exists());
+    assert!(s.app.store.library_rows("movies").await.unwrap().is_empty());
+    assert!(s.app.store.progress("someone", &[&film]).await.unwrap().is_empty());
+    assert_eq!(s.get("/api/libraries", &auth).await.json()[0]["item_count"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

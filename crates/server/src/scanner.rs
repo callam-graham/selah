@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use selah_metadata::{Metadata, Query};
-use selah_protocol::{ItemKind, LibraryKind, ScanStatus};
+use selah_protocol::{AwayDisk, ItemKind, LibraryKind, ScanStatus};
 use tokio::sync::Notify;
 
 use crate::config::LibraryConfig;
@@ -106,7 +106,7 @@ pub async fn scan_all(app: &AppState, offline: bool) {
 }
 
 async fn scan_library(app: &App, library: &LibraryConfig) -> anyhow::Result<()> {
-    let known: HashMap<_, _> = app
+    let files: HashMap<_, _> = app
         .store
         .library_rows(&library.id)
         .await?
@@ -114,6 +114,7 @@ async fn scan_library(app: &App, library: &LibraryConfig) -> anyhow::Result<()> 
         .filter_map(|r| r.file)
         .map(|f| (f.path.clone(), f))
         .collect();
+    let known = selah_media::Known { files, disks: app.store.disks(&library.id).await? };
     let (kind, root) = (library.kind, library.root.clone());
     let scan = tokio::task::spawn_blocking(move || selah_media::scan(kind, &root, &known))
         .await?
@@ -121,7 +122,16 @@ async fn scan_library(app: &App, library: &LibraryConfig) -> anyhow::Result<()> 
     for problem in scan.problems {
         app.scanner.problem(format!("{}: {problem}", library.name));
     }
-    app.scanner.update(|s| s.items_found += scan.items.len() as u64);
+    app.scanner.update(|s| {
+        s.items_found += scan.items.len() as u64;
+        s.away.retain(|disk| disk.library_id != library.id);
+        s.away.extend(scan.away.iter().map(|path| AwayDisk {
+            library_id: library.id.clone(),
+            library_name: library.name.clone(),
+            path: path.to_string_lossy().into_owned(),
+        }));
+    });
+    app.store.set_disks(&library.id, &scan.disks, &scan.away).await?;
     let changes = app.store.sync(&library.id, scan.items).await?;
     tracing::info!(
         library = library.id,

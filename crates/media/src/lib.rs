@@ -10,4 +10,4 @@ pub mod names;
 pub mod probe;
 pub mod scan;
 
-pub use scan::{FileRecord, Scan, ScannedItem, scan};
+pub use scan::{FileRecord, Known, Scan, ScannedItem, scan};

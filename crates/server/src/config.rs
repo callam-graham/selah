@@ -104,7 +104,7 @@ pub struct LibraryConfig {
 }
 
 /// A name as it can stand in an address.
-fn slug(name: &str) -> String {
+pub fn slug(name: &str) -> String {
     name.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

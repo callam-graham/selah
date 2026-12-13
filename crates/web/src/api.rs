@@ -7,8 +7,8 @@
 use gloo_net::http::{Request, RequestBuilder, Response};
 use selah_protocol::playback::PlaybackMode;
 use selah_protocol::{
-    ApiError, Home, Item, ItemDetail, Library, LoginRequest, LoginResponse, NewUser, Page, PasswordChange,
-    PodcastResult, ProgressUpdate, ScanStatus, ServerInfo, Subscribe, User,
+    ApiError, AwayDisk, ForgetDisk, Home, Item, ItemDetail, Library, LoginRequest, LoginResponse, NewUser,
+    Page, PasswordChange, PodcastResult, ProgressUpdate, ScanStatus, ServerInfo, Subscribe, User,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -174,6 +174,20 @@ pub async fn scan_status() -> Result<ScanStatus, String> {
 
 pub async fn start_scan() -> Result<(), String> {
     post("/api/scan", &()).await.map(|_| ())
+}
+
+/// The libraries that are no longer in the server's configuration.
+pub async fn left_out_libraries() -> Result<Vec<Library>, String> {
+    get("/api/left-out-libraries").await
+}
+
+pub async fn forget_library(id: &str) -> Result<(), String> {
+    delete(&format!("/api/left-out-libraries/{}", encode(id))).await
+}
+
+pub async fn forget_disk(disk: AwayDisk) -> Result<(), String> {
+    let path = format!("/api/libraries/{}/forget-disk", encode(&disk.library_id));
+    post(&path, &ForgetDisk { path: disk.path }).await.map(|_| ())
 }
 
 pub async fn users() -> Result<Vec<User>, String> {

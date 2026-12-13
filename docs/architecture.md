@@ -34,12 +34,16 @@ identifier from its library and path, so the database can be deleted and
 rebuilt; only users, subscriptions and progress are lost. Progress outlives an
 item, in case it comes back. A library that is missing or empty is taken for a
 disk that is not mounted, and nothing is removed.
-Likewise, files in a folder that cannot be read are kept as they were.
+Likewise, files in a folder that cannot be read are kept as they were, and so
+are those on a disk mounted somewhere inside the library: a scan remembers which
+directories are on a filesystem of their own, and one that is empty or gone
+later is away. An administrator can forget it in the settings. Where the parts
+of a library are on one filesystem, an emptied folder is an emptied folder.
 
 **The configuration deletes nothing.** A library gets its identifier from its
 first name and keeps it when its name or its directory changes (not both at
 once). One that is left out is hidden, with its items and subscriptions, and is
-back when it is configured again.
+back when it is configured again. An administrator can forget it for good.
 
 **What the file says and what a site says are stored apart** (`Row::local` and
 `Row::remote`) and merged when read. A scan replaces one and leaves the other.

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, ensure};
 use selah_media::{FileRecord, ScannedItem};
 use selah_metadata::Metadata;
-use selah_protocol::{Item, ItemKind, LibraryKind, MediaInfo, Progress, User};
+use selah_protocol::{Item, ItemKind, Library, LibraryKind, MediaInfo, Progress, User};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use surrealdb::Surreal;
 use surrealdb::engine::local::{Db, SurrealKv};
 
-use crate::config::LibraryConfig;
+use crate::config::{LibraryConfig, slug};
 
 /// Raised when stored documents change shape. `migrate` brings older databases up to it.
 const SCHEMA: u64 = 1;
@@ -50,10 +50,11 @@ pub struct Store {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct LibraryRow {
     id: String,
-    /// The identifier its name alone would give it.
-    slug: String,
+    name: String,
     kind: LibraryKind,
     root: PathBuf,
+    /// Directories in it that are disks of their own, also while they are away.
+    disks: Vec<PathBuf>,
 }
 
 /// An item as it is stored.
@@ -434,6 +435,81 @@ impl Store {
         Ok(())
     }
 
+    /// The libraries that are not configured any more.
+    pub async fn left_out_libraries(&self) -> anyhow::Result<Vec<Library>> {
+        let rows: Vec<LibraryRow> = self
+            .rows(
+                "SELECT *, record::id(id) AS id FROM library WHERE record::id(id) NOT IN $libraries
+                 ORDER BY name",
+                vec![("libraries", json!(self.libraries))],
+            )
+            .await?;
+        let mut out = Vec::new();
+        for LibraryRow { id, name, kind, .. } in rows {
+            let item_count = self.top_level_count(&id).await?;
+            out.push(Library { id, name, kind, item_count });
+        }
+        Ok(out)
+    }
+
+    /// Delete a library that is not configured any more, with its items and the
+    /// progress in them. Returns the names of its downloaded artwork, or none if
+    /// there is no such library.
+    pub async fn forget_library(&self, id: &str) -> anyhow::Result<Option<Vec<String>>> {
+        if !self.left_out_libraries().await?.iter().any(|l| l.id == id) {
+            return Ok(None);
+        }
+        let rows = self.library_rows(id).await?;
+        self.run(
+            "BEGIN;
+             LET $items = (SELECT VALUE record::id(id) FROM item WHERE library_id = $id);
+             DELETE progress WHERE item_id IN $items;
+             DELETE item WHERE library_id = $id;
+             DELETE type::record('library', $id);
+             COMMIT;",
+            vec![("id", json!(id))],
+        )
+        .await?;
+        let art = rows.into_iter().flat_map(|r| [r.poster, r.backdrop]).flatten();
+        Ok(Some(art.filter_map(|a| if let Art::Downloaded(name) = a { Some(name) } else { None }).collect()))
+    }
+
+    /// The directories in a library that are, or were, disks of their own.
+    pub async fn disks(&self, library: &str) -> anyhow::Result<Vec<PathBuf>> {
+        let row: Option<LibraryRow> = self
+            .one(
+                "SELECT *, record::id(id) AS id FROM type::record('library', $id)",
+                vec![("id", json!(library))],
+            )
+            .await?;
+        Ok(row.map(|r| r.disks).unwrap_or_default())
+    }
+
+    /// Remember the disks a scan found. One that is away may have been forgotten
+    /// while the scan ran, and stays forgotten.
+    pub async fn set_disks(
+        &self,
+        library: &str,
+        present: &[PathBuf],
+        away: &[PathBuf],
+    ) -> anyhow::Result<()> {
+        self.run(
+            "UPDATE type::record('library', $id)
+             SET disks = array::union($present, array::intersect(disks, $away))",
+            vec![("id", json!(library)), ("present", json!(present)), ("away", json!(away))],
+        )
+        .await
+    }
+
+    /// Take a disk for gone: the next scan removes its items if it is still not there.
+    pub async fn forget_disk(&self, library: &str, path: &str) -> anyhow::Result<()> {
+        self.run(
+            "UPDATE type::record('library', $id) SET disks = array::complement(disks, [$path])",
+            vec![("id", json!(library)), ("path", json!(path))],
+        )
+        .await
+    }
+
     // Users and sessions
 
     pub async fn users(&self) -> anyhow::Result<Vec<UserRow>> {
@@ -551,7 +627,7 @@ fn identify(known: &[LibraryRow], libraries: &mut [LibraryConfig]) -> Vec<Librar
     let mut claimed: HashSet<String> = HashSet::new();
     let mut ids: Vec<Option<String>> = vec![None; libraries.len()];
     // The same name, perhaps on another disk; then another name for the same directory.
-    let same_name = |row: &LibraryRow, l: &LibraryConfig| row.slug == l.id;
+    let same_name = |row: &LibraryRow, l: &LibraryConfig| slug(&row.name) == l.id;
     let same_place = |row: &LibraryRow, l: &LibraryConfig| row.kind == l.kind && row.root == l.root;
     for same in [&same_name as &dyn Fn(&LibraryRow, &LibraryConfig) -> bool, &same_place] {
         for (id, library) in ids.iter_mut().zip(&*libraries).filter(|(id, _)| id.is_none()) {
@@ -562,6 +638,8 @@ fn identify(known: &[LibraryRow], libraries: &mut [LibraryConfig]) -> Vec<Librar
     let mut rows = Vec::new();
     for (id, library) in ids.into_iter().zip(libraries) {
         let slug = library.id.clone();
+        let before = id.as_ref().and_then(|id| known.iter().find(|r| r.id == *id && r.root == library.root));
+        let disks = before.map(|r| r.disks.clone()).unwrap_or_default();
         library.id = id.unwrap_or_else(|| {
             // A renamed library may still have the identifier this name would give.
             let numbered = (2..).map(|n| format!("{slug}-{n}"));
@@ -571,9 +649,10 @@ fn identify(known: &[LibraryRow], libraries: &mut [LibraryConfig]) -> Vec<Librar
         claimed.insert(library.id.clone());
         rows.push(LibraryRow {
             id: library.id.clone(),
-            slug,
+            name: library.name.clone(),
             kind: library.kind,
             root: library.root.clone(),
+            disks,
         });
     }
     rows

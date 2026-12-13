@@ -6,8 +6,9 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use selah_protocol::{
-    API_VERSION, Home, Item, ItemDetail, ItemKind, LatestRow, Library, LibraryKind, LoginRequest, NewUser,
-    Page, PasswordChange, PodcastResult, Progress, ProgressUpdate, ScanStatus, ServerInfo, Subscribe, User,
+    API_VERSION, ForgetDisk, Home, Item, ItemDetail, ItemKind, LatestRow, Library, LibraryKind, LoginRequest,
+    NewUser, Page, PasswordChange, PodcastResult, Progress, ProgressUpdate, ScanStatus, ServerInfo,
+    Subscribe, User,
 };
 use serde::Deserialize;
 
@@ -31,6 +32,9 @@ pub fn routes() -> Router<AppState> {
         .route("/home", get(home))
         .route("/libraries", get(libraries))
         .route("/libraries/{id}/items", get(library_items))
+        .route("/libraries/{id}/forget-disk", post(forget_disk))
+        .route("/left-out-libraries", get(left_out_libraries))
+        .route("/left-out-libraries/{id}", delete(forget_library))
         .route("/items/{id}", get(item))
         .route("/items/{id}/progress", post(progress))
         .route("/search", get(search))
@@ -122,6 +126,33 @@ async fn library_list(app: &AppState) -> Result<Vec<Library>> {
 
 async fn libraries(State(app): State<AppState>, _: Auth) -> Result<Json<Vec<Library>>> {
     Ok(Json(library_list(&app).await?))
+}
+
+async fn left_out_libraries(State(app): State<AppState>, _: Admin) -> Result<Json<Vec<Library>>> {
+    Ok(Json(app.store.left_out_libraries().await?))
+}
+
+async fn forget_library(State(app): State<AppState>, _: Admin, Path(id): Path<String>) -> Result<StatusCode> {
+    let artwork = app.store.forget_library(&id).await?.ok_or_else(Error::not_found)?;
+    for name in artwork {
+        if let Err(error) = tokio::fs::remove_file(app.artwork_dir().join(&name)).await {
+            tracing::info!("artwork {name} was not deleted: {error}");
+        }
+    }
+    tracing::info!(library = id, "forgotten");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_disk(
+    State(app): State<AppState>,
+    _: Admin,
+    Path(id): Path<String>,
+    Json(disk): Json<ForgetDisk>,
+) -> Result<StatusCode> {
+    app.library(&id).ok_or_else(Error::not_found)?;
+    app.store.forget_disk(&id, &disk.path).await?;
+    app.scanner.request();
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn home(State(app): State<AppState>, auth: Auth) -> Result<Json<Home>> {
