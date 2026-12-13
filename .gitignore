@@ -1,0 +1,6 @@
+target/
+/crates/web/dist/
+/data/
+/dev-media/
+*.password
+.env

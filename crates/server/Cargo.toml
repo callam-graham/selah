@@ -1,0 +1,38 @@
+[package]
+name = "selah-server"
+description = "A private media server for a homelab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+argon2 = "0.6"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false }
+getrandom = "0.4"
+reqwest.workspace = true
+selah-media.workspace = true
+selah-metadata.workspace = true
+selah-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+# Embedded, on SurrealKV: pure Rust, with its files in the data directory.
+surrealdb = { version = "4.1", default-features = false, features = ["kv-surrealkv"] }
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["compression-gzip", "cors", "fs", "set-header", "trace"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+
+[lints]
+workspace = true

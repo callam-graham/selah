@@ -1,0 +1,24 @@
+[package]
+name = "selah-metadata"
+description = "Looks up films, shows, music, books and podcasts for selah"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+quick-xml = "0.42"
+reqwest.workspace = true
+selah-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+
+[lints]
+workspace = true

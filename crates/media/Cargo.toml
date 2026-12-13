@@ -1,0 +1,26 @@
+[package]
+name = "selah-media"
+description = "Finds and describes media files for selah"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+selah-protocol.workspace = true
+lofty = "0.26"
+regex = "1"
+serde.workspace = true
+# Only the demuxers: the server reads what is in a file and never decodes it.
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "aac", "aiff", "ape", "caf", "flac", "id3v1", "id3v2", "isomp4", "mkv", "mpa", "ogg", "wav",
+] }
+tracing.workspace = true
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

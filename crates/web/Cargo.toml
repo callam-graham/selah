@@ -1,0 +1,30 @@
+[package]
+name = "selah-web"
+description = "The selah web interface, also used by the desktop and Android apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+console_error_panic_hook = "0.1"
+gloo-net = { version = "0.7", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+leptos_router = "0.8"
+selah-protocol.workspace = true
+serde.workspace = true
+serde-wasm-bindgen = "0.6"
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Document", "DomRect", "DomTokenList", "Element", "Event", "HtmlAudioElement", "HtmlElement", "HtmlInputElement",
+    "HtmlMediaElement", "HtmlVideoElement", "KeyboardEvent", "Location", "MediaError", "Navigator", "NodeList",
+    "Storage", "Window",
+] }
+
+[lints]
+workspace = true

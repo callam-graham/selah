@@ -1,0 +1,18 @@
+[build]
+target = "index.html"
+dist = "dist"
+cargo_profile = "web"
+locked = true
+
+[serve]
+port = 8421
+
+# `trunk serve` for working on the interface, with the API from scripts/dev-server.sh.
+[[proxy]]
+backend = "http://127.0.0.1:8420/api"
+
+[[proxy]]
+backend = "http://127.0.0.1:8420/media"
+
+[[proxy]]
+backend = "http://127.0.0.1:8420/images"

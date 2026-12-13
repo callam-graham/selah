@@ -1,0 +1,45 @@
+# The server and the web interface. The desktop and Android app is a separate
+# workspace in app/, so the server's Cargo.lock (which ruix pins crate by
+# crate) does not carry the GUI and audio-device dependencies.
+[workspace]
+resolver = "3"
+members = ["crates/protocol", "crates/media", "crates/metadata", "crates/server", "crates/web"]
+default-members = ["crates/protocol", "crates/media", "crates/metadata", "crates/server"]
+exclude = ["app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/callam-graham/selah"
+# ruix builds Rust packages with rustc 1.98.1.
+rust-version = "1.98"
+
+[workspace.dependencies]
+selah-protocol = { path = "crates/protocol" }
+selah-media = { path = "crates/media" }
+selah-metadata = { path = "crates/metadata" }
+anyhow = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "stream", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "process", "signal", "sync", "time", "io-util"] }
+tracing = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# The web interface: small rather than fast.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen needs the section that says which features are on.
+strip = "debuginfo"
