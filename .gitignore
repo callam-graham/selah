@@ -4,3 +4,6 @@ target/
 /dev-media/
 *.password
 .env
+/app/tauri/gen/schemas/
+/app/tauri/gen/android/**/build/
+/app/tauri/gen/android/.gradle/

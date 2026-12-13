@@ -3,7 +3,10 @@
 //! | Key | |
 //! |---|---|
 //! | `/` | search |
-//! | arrows | move between cards and rows |
+//! | `h` | home |
+//! | `,` | settings |
+//! | escape | back |
+//! | arrows | move between buttons, cards and rows; down leaves the search field |
 //! | space | pause or go on (music; the video page has its own keys) |
 //! | `[` `]` | previous, next track |
 
@@ -26,17 +29,43 @@ pub fn is_typing(event: &KeyboardEvent) -> bool {
 
 pub fn install(player: Player) {
     let handle = window_event_listener(ev::keydown, move |event| {
+        let searching = event
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .is_some_and(|e| e.matches("input.search").unwrap_or(false));
+        if searching && event.key() == "ArrowDown" {
+            if move_focus(None, "ArrowDown") {
+                event.prevent_default();
+            }
+            return;
+        }
         if is_typing(&event) || event.ctrl_key() || event.alt_key() || event.meta_key() {
             return;
         }
         let watching = window().location().pathname().is_ok_and(|p| p.starts_with("/watch/"));
         let focused = document().and_then(|d| d.active_element());
-        let on_button = focused.as_ref().is_some_and(|e| e.tag_name() == "BUTTON");
+        // With something in the player, space is its key even on a page's buttons,
+        // which enter presses. The player's own buttons take both.
+        let loaded = player.current().is_some();
+        let on_button = focused.as_ref().is_some_and(|e| {
+            e.tag_name() == "BUTTON" && !(loaded && e.closest("main").is_ok_and(|main| main.is_some()))
+        });
         match event.key().as_str() {
-            "/" => {
-                // The link in the header, so that the router handles it.
-                if let Some(link) = query("header nav a[href='/search']") {
+            // The links in the header, so that the router handles them.
+            key @ ("/" | "h" | ",") if !watching => {
+                let selector = match key {
+                    "/" => "header a[href='/search']",
+                    "h" => "header a[href='/']",
+                    _ => "header a[href='/settings']",
+                };
+                if let Some(link) = query(selector) {
                     link.click();
+                }
+            }
+            "Escape" if !watching => {
+                let home = window().location().pathname().is_ok_and(|p| p == "/");
+                if !home && let Ok(history) = window().history() {
+                    let _ = history.back();
                 }
             }
             " " if !watching && !on_button => player.toggle(),
@@ -58,9 +87,25 @@ fn query(selector: &str) -> Option<HtmlElement> {
     document()?.query_selector(selector).ok()??.dyn_into().ok()
 }
 
-/// Focus the nearest card or row in a direction.
+/// Put the focus on a page's main button, so that enter plays what was opened.
+/// The page is drawn first, and a focus that is already somewhere stays.
+pub fn focus_main_button() {
+    request_animation_frame(|| {
+        let focused = document().and_then(|d| d.active_element());
+        if focused.is_none_or(|e| e.tag_name() == "BODY") {
+            let _ = query("main .actions .main").map(|button| button.focus());
+        }
+    });
+}
+
+/// Focus the nearest button, card or row in a direction.
 fn move_focus(from: Option<Element>, key: &str) -> bool {
-    let Some(nodes) = document().and_then(|d| d.query_selector_all("main .card, main .row").ok()) else {
+    let Some(nodes) = document().and_then(|d| {
+        d.query_selector_all(
+            "main .actions .main, main .actions button, main .actions a, main .card, main .row",
+        )
+        .ok()
+    }) else {
         return false;
     };
     let all: Vec<HtmlElement> =

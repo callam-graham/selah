@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The version ruix builds with.
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown,x86_64-unknown-linux-musl && rustup default 1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked -p selah-web --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --locked
+      - name: The static server
+        run: |
+          cargo build --locked --release -p selah-server --target x86_64-unknown-linux-musl
+          server=target/x86_64-unknown-linux-musl/release/selah-server
+          file "$server"
+          ! ldd "$server" 2>&1 | grep "=>"
+          "$server" --version
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2
+      - run: cd crates/web && trunk build --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: selah-server
+          path: |
+            target/x86_64-unknown-linux-musl/release/selah-server
+            crates/web/dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: crates/web/dist
+          retention-days: 1
+
+  app:
+    runs-on: ubuntu-latest
+    needs: server
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+        working-directory: .
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: crates/web/dist
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  android:
+    runs-on: ubuntu-latest
+    needs: server
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target aarch64-linux-android && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2.13.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: crates/web/dist
+      # Signed with a throwaway debug key: for trying out, not for release.
+      - run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo tauri android build --debug --apk --target aarch64 --ci --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+        working-directory: app/tauri
+      - uses: actions/upload-artifact@v7
+        with:
+          name: selah-debug-apk
+          path: app/tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk

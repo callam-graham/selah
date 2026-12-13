@@ -19,6 +19,7 @@ pub fn ItemPage() -> impl IntoView {
 
 fn show(detail: ItemDetail) -> impl IntoView {
     let ItemDetail { item, ancestors, children } = detail;
+    crate::keys::focus_main_button();
     let facts = facts(&item, &children);
     let ratings = item.rating.map(|r| format!("★ {r:.1}"));
     let backdrop = std::iter::once(&item)

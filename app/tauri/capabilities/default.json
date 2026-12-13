@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the interface may call: the player, and nothing else of the system",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-player-play",
+    "allow-player-set-playing",
+    "allow-player-skip-to",
+    "allow-player-seek",
+    "allow-player-stop",
+    "allow-player-state",
+    "allow-audio-devices",
+    "allow-audio-settings",
+    "allow-set-audio-settings"
+  ]
+}

@@ -21,9 +21,33 @@ pub fn SettingsPage() -> impl IntoView {
             <Users />
         </Show>
         <Account />
+        <Keys />
         <p class="technical">
             {move || server.get().and_then(Result::ok).map(|s| format!("{} · selah {}", s.name, s.version))}
         </p>
+    }
+}
+
+/// See `keys.rs`, and the video page for its own.
+#[component]
+fn Keys() -> impl IntoView {
+    let keys = [
+        ("/", "Search"),
+        ("h", "Home"),
+        (",", "Settings"),
+        ("Esc", "Back"),
+        ("↑ ↓ ← →", "Move"),
+        ("Enter", "Open, or play"),
+        ("Space", "Pause or go on"),
+        ("[ ]", "Previous and next track"),
+    ];
+    view! {
+        <section>
+            <h2>"Keys"</h2>
+            <dl class="keys">
+                {keys.map(|(key, does)| view! { <dt><kbd>{key}</kbd></dt><dd>{does}</dd> }).into_iter().collect_view()}
+            </dl>
+        </section>
     }
 }
 
