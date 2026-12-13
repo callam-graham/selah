@@ -34,6 +34,12 @@ identifier from its library and path, so the database can be deleted and
 rebuilt; only users, subscriptions and progress are lost. Progress outlives an
 item, in case it comes back. A library that is missing or empty is taken for a
 disk that is not mounted, and nothing is removed.
+Likewise, files in a folder that cannot be read are kept as they were.
+
+**The configuration deletes nothing.** A library gets its identifier from its
+first name and keeps it when its name or its directory changes (not both at
+once). One that is left out is hidden, with its items and subscriptions, and is
+back when it is configured again.
 
 **What the file says and what a site says are stored apart** (`Row::local` and
 `Row::remote`) and merged when read. A scan replaces one and leaves the other.
@@ -48,6 +54,10 @@ the client asks for a new one that starts at the right place.
 process is easier to run than two. It uses SurrealKV, which is pure Rust. Note
 its licence: the Business Source License, which allows this use but is not an
 open-source licence. `store.rs` is the only module that knows about it.
+
+**The engine says what has finished.** It plays on while the interface sleeps,
+and takes a moment to obey, so the interface does not conclude from a change of
+track that the one before was heard to its end: `PlayerState` says so.
 
 **Two tokens.** A session has a token for everything and one that only reads
 media and images. The apps put the second in addresses (`?t=`), because

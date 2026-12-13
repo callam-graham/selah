@@ -12,7 +12,7 @@ use leptos::task::spawn_local;
 use leptos_router::components::A;
 use leptos_router::hooks::use_location;
 use selah_protocol::playback::{PlaybackMode, choose};
-use selah_protocol::player::{PlayerState, QueueTrack, SignalPath};
+use selah_protocol::player::{Listening, PlayerState, QueueTrack, SignalPath};
 use selah_protocol::{Chapter, Item};
 
 use crate::{api, format, native};
@@ -32,6 +32,9 @@ pub struct Player {
     mode: RwSignal<PlaybackMode>,
     /// Where a converted stream started; its own clock starts at zero.
     offset_ms: RwSignal<u64>,
+    listening: StoredValue<Listening>,
+    /// Commands on their way to the native engine, and how often that number changed.
+    asking: StoredValue<(u32, u64)>,
     native: bool,
 }
 
@@ -47,6 +50,8 @@ impl Player {
             element: NodeRef::new(),
             mode: RwSignal::new(PlaybackMode::Direct),
             offset_ms: RwSignal::new(0),
+            listening: StoredValue::new(Listening::default()),
+            asking: StoredValue::new((0, 0)),
             native: native::available(),
         };
         if player.native {
@@ -55,7 +60,7 @@ impl Player {
         let saver = set_interval_with_handle(
             move || {
                 if player.playing.get_untracked() {
-                    player.save_progress(false);
+                    player.save_progress();
                 }
             },
             SAVE_EVERY,
@@ -86,19 +91,21 @@ impl Player {
 
     /// Replace the queue and start at one of its items.
     pub fn play(self, items: Vec<Item>, index: usize, position_ms: u64) {
-        self.save_progress(false);
+        self.save_progress();
         let items: Vec<Item> = items.into_iter().filter(|i| i.kind.is_audio() && i.is_playable()).collect();
         if items.is_empty() {
             return;
         }
         let index = index.min(items.len() - 1);
         self.queue.set(items);
+        self.listening.update_value(Listening::new_queue);
         self.start(index, position_ms);
     }
 
     fn start(self, index: usize, position_ms: u64) {
         self.index.set(Some(index));
         self.position_ms.set(position_ms);
+        self.listening.update_value(|l| l.begin(position_ms));
         self.error.set(None);
         if self.native {
             let queue: Vec<QueueTrack> = self.queue.with_untracked(|q| q.iter().map(track).collect());
@@ -129,8 +136,12 @@ impl Player {
     }
 
     fn tell(self, request: impl Future<Output = Result<(), String>> + 'static) {
+        self.asking.update_value(|(waiting, changes)| (*waiting, *changes) = (*waiting + 1, *changes + 1));
         spawn_local(async move {
-            if let Err(error) = request.await {
+            let result = request.await;
+            self.asking
+                .update_value(|(waiting, changes)| (*waiting, *changes) = (*waiting - 1, *changes + 1));
+            if let Err(error) = result {
                 self.error.set(Some(error));
             }
         });
@@ -142,7 +153,7 @@ impl Player {
         }
         let play = !self.playing.get_untracked();
         if !play {
-            self.save_progress(false);
+            self.save_progress();
         }
         if self.native {
             self.playing.set(play);
@@ -162,10 +173,11 @@ impl Player {
         if index >= self.queue.with_untracked(Vec::len) {
             return;
         }
-        self.save_progress(false);
+        self.save_progress();
         if self.native {
             self.index.set(Some(index));
             self.position_ms.set(0);
+            self.listening.update_value(|l| l.begin(0));
             self.tell(native::skip_to(index));
         } else {
             self.start(index, 0);
@@ -201,7 +213,7 @@ impl Player {
     }
 
     pub fn stop(self) {
-        self.save_progress(false);
+        self.save_progress();
         if self.native {
             self.tell(native::stop());
         } else if let Some(element) = self.element.get_untracked() {
@@ -213,17 +225,31 @@ impl Player {
         self.queue.set(Vec::new());
     }
 
-    /// Only for what is worth resuming, and not for music.
-    fn save_progress(self, finished: bool) {
-        let Some(item) = self.current_untracked().filter(|i| i.kind.is_resumable()) else { return };
+    fn save_progress(self) {
         let position = self.position_ms.get_untracked();
+        let mut worth_it = false;
+        self.listening.update_value(|l| worth_it = l.is_worth_saving(position));
+        if let (true, Some(index)) = (worth_it, self.index.get_untracked()) {
+            self.save(index, position, false);
+        }
+    }
+
+    /// Only for what is worth resuming, and not for music.
+    fn save(self, index: usize, position_ms: u64, finished: bool) {
+        let item = self.queue.with_untracked(|q| q.get(index).filter(|i| i.kind.is_resumable()).cloned());
+        let Some(item) = item else { return };
         spawn_local(async move {
-            let _ = api::set_progress(&item.id, position, finished).await;
+            let _ = api::set_progress(&item.id, position_ms, finished).await;
         });
     }
 
     fn ended(self) {
-        self.save_progress(true);
+        let position = self.position_ms.get_untracked();
+        if let Some(index) = self.index.get_untracked() {
+            self.save(index, position, true);
+        }
+        // So that closing the player does not save it as unfinished after all.
+        self.listening.update_value(|l| l.begin(position));
         match self.index.get_untracked() {
             Some(index) if index + 1 < self.queue.with_untracked(Vec::len) => self.start(index + 1, 0),
             _ => self.playing.set(false),
@@ -248,22 +274,35 @@ impl Player {
     async fn follow_engine(self) {
         loop {
             TimeoutFuture::new(if self.playing.get_untracked() { 250 } else { 1000 }).await;
-            if self.index.get_untracked().is_none() {
+            let asked = self.asking.get_value();
+            if self.index.get_untracked().is_none() || asked.0 > 0 {
                 continue;
             }
             let Ok(state) = native::state().await else { continue };
-            self.apply(state);
+            // An answer from before the last command would undo it here.
+            if !state.busy && self.asking.get_value() == asked {
+                self.apply(state);
+            }
         }
     }
 
     fn apply(self, state: PlayerState) {
-        if state.index != self.index.get_untracked() && state.index.is_some() {
-            // The track before has played to its end.
-            self.save_progress(true);
-            self.index.set(state.index);
+        let before = self.index.get_untracked();
+        let mut finished = Vec::new();
+        self.listening.update_value(|l| finished = l.newly_finished(&state.finished));
+        for index in &finished {
+            self.save(*index, 0, true);
         }
-        if state.ended && self.playing.get_untracked() {
-            self.save_progress(true);
+        if state.index != before && state.index.is_some() {
+            // Skipped from outside, such as Android's media controls.
+            if before.is_some_and(|index| !state.finished.contains(&index)) {
+                self.save_progress();
+            }
+            self.index.set(state.index);
+            self.listening.update_value(|l| l.begin(0));
+        } else if before.is_some_and(|index| finished.contains(&index)) {
+            // So that closing the player does not save it as unfinished after all.
+            self.listening.update_value(|l| l.begin(state.position_ms));
         }
         self.playing.set(state.playing);
         self.position_ms.set(state.position_ms);

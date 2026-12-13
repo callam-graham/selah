@@ -8,8 +8,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use selah_metadata::Providers;
+use selah_server::config::LibraryConfig;
 use selah_server::scanner::{self, Scanner};
-use selah_server::store::Store;
+use selah_server::store::{Row, Store};
 use selah_server::{App, AppState, auth, router};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -69,16 +70,18 @@ async fn server() -> Server {
     write(&root.join("password"), b"correct horse\n");
     write(&root.join("web/index.html"), b"<html><script>go()</script></html>");
 
-    let store = Store::open(&root.join("data/db")).await.unwrap();
+    let mut store = Store::open(&root.join("data/db")).await.unwrap();
     auth::bootstrap(&store, "admin", Some(&root.join("password"))).await.unwrap();
     let library = |spec: &str| format!("{}{}", spec, root.join("media").display());
+    let mut libraries: Vec<LibraryConfig> = ["movies=", "shows=", "music="]
+        .iter()
+        .zip(["Movies", "Shows", "Music"])
+        .map(|(kind, sub)| format!("{}/{sub}", library(kind)).parse().unwrap())
+        .collect();
+    store.adopt_libraries(&mut libraries).await.unwrap();
     let app = Arc::new(App {
         name: "test".into(),
-        libraries: ["movies=", "shows=", "music="]
-            .iter()
-            .zip(["Movies", "Shows", "Music"])
-            .map(|(kind, sub)| format!("{}/{sub}", library(kind)).parse().unwrap())
-            .collect(),
+        libraries,
         data: root.join("data"),
         store,
         providers: Providers::new(selah_metadata::Config {
@@ -312,4 +315,37 @@ async fn the_web_interface_and_other_origins() {
     assert_eq!(allowed(&app).unwrap(), "tauri://localhost");
     let stranger = s.send("GET", "/api/server", &[("origin", "https://example.org")], None).await;
     assert_eq!(allowed(&stranger), None);
+}
+
+/// Started again with other libraries, as `main` does it.
+async fn adopt(store: &mut Store, specs: &[&str]) -> Vec<String> {
+    let mut libraries: Vec<LibraryConfig> = specs.iter().map(|s| s.parse().unwrap()).collect();
+    store.adopt_libraries(&mut libraries).await.unwrap();
+    libraries.into_iter().map(|l| l.id).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_keeps_its_items_when_it_is_renamed_or_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("db")).await.unwrap();
+    assert_eq!(adopt(&mut store, &["podcasts=/p", "movies=/m"]).await, ["podcasts", "movies"]);
+    let podcast: Row = serde_json::from_value(json!({
+        "id": "abc", "library_id": "podcasts", "kind": "podcast", "origin": "feed",
+        "sort": "cast", "search": "cast", "added_at": 1, "feed_url": "https://example.org/feed",
+        "local": {"title": "Cast", "genres": [], "external_ids": {}},
+    }))
+    .unwrap();
+    store.put_items(&[podcast]).await.unwrap();
+
+    assert_eq!(adopt(&mut store, &["podcasts:To Hear=/p"]).await, ["podcasts"]);
+    assert!(store.item("abc").await.unwrap().is_some());
+
+    // Out of sight while it is left out, and back with it.
+    adopt(&mut store, &["movies=/m"]).await;
+    assert!(store.item("abc").await.unwrap().is_none());
+    assert!(store.items(&["abc".into()]).await.unwrap().is_empty());
+    assert!(store.search("cast", 10).await.unwrap().is_empty());
+    adopt(&mut store, &["podcasts:To Hear=/p"]).await;
+    assert_eq!(store.search("cast", 10).await.unwrap().len(), 1);
+    assert_eq!(store.items(&["abc".into()]).await.unwrap().len(), 1);
 }

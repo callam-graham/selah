@@ -9,13 +9,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, ensure};
 use selah_media::{FileRecord, ScannedItem};
 use selah_metadata::Metadata;
-use selah_protocol::{Item, ItemKind, MediaInfo, Progress, User};
+use selah_protocol::{Item, ItemKind, LibraryKind, MediaInfo, Progress, User};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use surrealdb::Surreal;
 use surrealdb::engine::local::{Db, SurrealKv};
+
+use crate::config::LibraryConfig;
 
 /// Raised when stored documents change shape. `migrate` brings older databases up to it.
 const SCHEMA: u64 = 1;
@@ -31,6 +33,7 @@ const DEFINITIONS: &str = "
     DEFINE INDEX IF NOT EXISTS session_user ON session FIELDS user_id;
     DEFINE TABLE IF NOT EXISTS progress SCHEMALESS;
     DEFINE INDEX IF NOT EXISTS progress_user ON progress FIELDS user_id, updated_at;
+    DEFINE TABLE IF NOT EXISTS library SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS meta SCHEMALESS;
 ";
 
@@ -39,6 +42,18 @@ const BATCH: usize = 200;
 
 pub struct Store {
     db: Surreal<Db>,
+    /// The identifiers of the configured libraries. Items of others are kept, but not shown.
+    libraries: Vec<String>,
+}
+
+/// A library as it was last configured.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct LibraryRow {
+    id: String,
+    /// The identifier its name alone would give it.
+    slug: String,
+    kind: LibraryKind,
+    root: PathBuf,
 }
 
 /// An item as it is stored.
@@ -180,7 +195,7 @@ impl Store {
             .with_context(|| format!("opening the database in {path}"))?;
         db.use_ns("selah").use_db("selah").await?;
         db.query(DEFINITIONS).await?.check()?;
-        let store = Self { db };
+        let store = Self { db, libraries: Vec::new() };
         store.migrate().await?;
         Ok(store)
     }
@@ -231,15 +246,19 @@ impl Store {
     // Items
 
     pub async fn item(&self, id: &str) -> anyhow::Result<Option<Row>> {
-        self.one("SELECT *, record::id(id) AS id FROM type::record('item', $id)", vec![("id", json!(id))])
-            .await
+        self.one(
+            "SELECT *, record::id(id) AS id FROM type::record('item', $id) WHERE library_id IN $libraries",
+            vec![("id", json!(id)), ("libraries", json!(self.libraries))],
+        )
+        .await
     }
 
     pub async fn items(&self, ids: &[String]) -> anyhow::Result<Vec<Row>> {
         let rows: Vec<Row> = self
             .rows(
-                "SELECT *, record::id(id) AS id FROM $ids.map(|$id| type::record('item', $id))",
-                vec![("ids", json!(ids))],
+                "SELECT *, record::id(id) AS id FROM $ids.map(|$id| type::record('item', $id))
+                 WHERE library_id IN $libraries",
+                vec![("ids", json!(ids)), ("libraries", json!(self.libraries))],
             )
             .await?;
         let mut by_id: HashMap<String, Row> = rows.into_iter().map(|r| (r.id.clone(), r)).collect();
@@ -307,9 +326,9 @@ impl Store {
         }
         self.rows(
             "SELECT *, record::id(id) AS id FROM item WHERE kind != 'season'
-             AND $words.all(|$word| string::contains(search, $word))
+             AND library_id IN $libraries AND $words.all(|$word| string::contains(search, $word))
              ORDER BY sort LIMIT $limit",
-            vec![("words", json!(words)), ("limit", json!(limit))],
+            vec![("words", json!(words)), ("limit", json!(limit)), ("libraries", json!(self.libraries))],
         )
         .await
     }
@@ -399,11 +418,20 @@ impl Store {
         Ok(())
     }
 
-    /// Remove the items of libraries that are no longer configured. Progress stays,
-    /// in case the library comes back.
-    pub async fn forget_other_libraries(&self, libraries: &[String]) -> anyhow::Result<()> {
-        self.run("DELETE item WHERE library_id NOT IN $libraries", vec![("libraries", json!(libraries))])
-            .await
+    // Libraries
+
+    /// Give the configured libraries the identifiers they had before, and show only them.
+    ///
+    /// Nothing is deleted for a library that is not configured any more. It may be a
+    /// slip, and subscriptions are nowhere but in the database.
+    pub async fn adopt_libraries(&mut self, libraries: &mut [LibraryConfig]) -> anyhow::Result<()> {
+        let known: Vec<LibraryRow> =
+            self.rows("SELECT *, record::id(id) AS id FROM library ORDER BY id", vec![]).await?;
+        for row in identify(&known, libraries) {
+            self.put("library", &row.id, &row).await?;
+        }
+        self.libraries = libraries.iter().map(|l| l.id.clone()).collect();
+        Ok(())
     }
 
     // Users and sessions
@@ -516,6 +544,39 @@ impl Store {
             .await?;
         Ok(rows.into_iter().map(|r| r.item_id).collect())
     }
+}
+
+/// Set the libraries' identifiers. Returns what to remember of them.
+fn identify(known: &[LibraryRow], libraries: &mut [LibraryConfig]) -> Vec<LibraryRow> {
+    let mut claimed: HashSet<String> = HashSet::new();
+    let mut ids: Vec<Option<String>> = vec![None; libraries.len()];
+    // The same name, perhaps on another disk; then another name for the same directory.
+    let same_name = |row: &LibraryRow, l: &LibraryConfig| row.slug == l.id;
+    let same_place = |row: &LibraryRow, l: &LibraryConfig| row.kind == l.kind && row.root == l.root;
+    for same in [&same_name as &dyn Fn(&LibraryRow, &LibraryConfig) -> bool, &same_place] {
+        for (id, library) in ids.iter_mut().zip(&*libraries).filter(|(id, _)| id.is_none()) {
+            *id = known.iter().find(|r| same(r, library) && !claimed.contains(&r.id)).map(|r| r.id.clone());
+            claimed.extend(id.clone());
+        }
+    }
+    let mut rows = Vec::new();
+    for (id, library) in ids.into_iter().zip(libraries) {
+        let slug = library.id.clone();
+        library.id = id.unwrap_or_else(|| {
+            // A renamed library may still have the identifier this name would give.
+            let numbered = (2..).map(|n| format!("{slug}-{n}"));
+            let free = |id: &String| !claimed.contains(id) && known.iter().all(|r| r.id != *id);
+            std::iter::once(slug.clone()).chain(numbered).find(free).expect("there are enough numbers")
+        });
+        claimed.insert(library.id.clone());
+        rows.push(LibraryRow {
+            id: library.id.clone(),
+            slug,
+            kind: library.kind,
+            root: library.root.clone(),
+        });
+    }
+    rows
 }
 
 fn row_from_scan(library: &str, item: ScannedItem, now: u64) -> Row {
@@ -633,5 +694,33 @@ impl Store {
                 r.into_item(p)
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn configure(known: &mut Vec<LibraryRow>, specs: &[&str]) -> Vec<String> {
+        let mut libraries: Vec<LibraryConfig> = specs.iter().map(|s| s.parse().unwrap()).collect();
+        for row in identify(known, &mut libraries) {
+            known.retain(|r| r.id != row.id);
+            known.push(row);
+        }
+        libraries.into_iter().map(|l| l.id).collect()
+    }
+
+    #[test]
+    fn libraries_keep_their_identifiers() {
+        let known = &mut Vec::new();
+        assert_eq!(configure(known, &["movies=/a", "podcasts=/p"]), ["movies", "podcasts"]);
+        // Another name, another disk, and left out for a while.
+        assert_eq!(configure(known, &["movies:Films=/a"]), ["movies"]);
+        assert_eq!(configure(known, &["movies:Films=/b", "podcasts=/p"]), ["movies", "podcasts"]);
+        // A new library with a name that was given up does not get the old one's items.
+        assert_eq!(configure(known, &["movies=/c", "movies:Films=/b"]), ["movies-2", "movies"]);
+        assert_eq!(configure(known, &["movies:Films=/b", "movies=/c"]), ["movies", "movies-2"]);
+        // The same directory as something else is another library.
+        assert_eq!(configure(known, &["home_videos:Clips=/b", "movies:Films=/b"]), ["clips", "movies"]);
     }
 }

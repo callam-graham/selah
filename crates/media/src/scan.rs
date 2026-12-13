@@ -1,6 +1,6 @@
 //! Turns a directory into library items.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -83,6 +83,7 @@ pub struct Scan {
 ///
 /// A root that is missing or has nothing in it is an error rather than an
 /// empty library: it is far more likely to be a disk that is not mounted.
+/// Likewise, files in a folder that cannot be read are taken to be as they were.
 pub fn scan(kind: LibraryKind, root: &Path, known: &HashMap<PathBuf, FileRecord>) -> io::Result<Scan> {
     let mut scan = Scan::default();
     let wanted: fn(&Path) -> bool = match kind {
@@ -93,7 +94,14 @@ pub fn scan(kind: LibraryKind, root: &Path, known: &HashMap<PathBuf, FileRecord>
         return Err(io::Error::other("the directory is empty; is the disk mounted?"));
     }
     let skip_extras = matches!(kind, LibraryKind::Movies | LibraryKind::Shows);
-    let paths = walk(root, wanted, skip_extras, &mut scan.problems);
+    let (mut paths, unread) = walk(root, wanted, skip_extras, &mut scan.problems);
+    let found: HashSet<&PathBuf> = paths.iter().collect();
+    let hidden: Vec<PathBuf> = known
+        .keys()
+        .filter(|path| !found.contains(path) && unread.iter().any(|place| path.starts_with(place)))
+        .cloned()
+        .collect();
+    paths.extend(hidden);
     let files: Vec<Entry> = probe_all(root, paths, known, &mut scan.problems);
 
     match kind {
@@ -122,13 +130,15 @@ impl Entry {
     }
 }
 
+/// The wanted files, and the places that could not be read.
 fn walk(
     root: &Path,
     wanted: fn(&Path) -> bool,
     skip_extras: bool,
     problems: &mut Vec<String>,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut out = Vec::new();
+    let mut unread = Vec::new();
     let entries =
         walkdir::WalkDir::new(root).follow_links(true).sort_by_file_name().into_iter().filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
@@ -145,10 +155,14 @@ fn walk(
                 }
             }
             Ok(_) => {}
-            Err(error) => problems.push(error.to_string()),
+            Err(error) => {
+                // Without a path, it could have been anywhere.
+                unread.push(error.path().unwrap_or(root).to_owned());
+                problems.push(error.to_string());
+            }
         }
     }
-    out
+    (out, unread)
 }
 
 /// Probe on several threads: the time goes on waiting for a disk or a network share.
@@ -177,19 +191,21 @@ fn probe_all(
     let mut out = Vec::with_capacity(results.len());
     for (path, result) in results {
         let Ok(relative) = path.strip_prefix(root) else { continue };
-        match result {
-            Ok(record) => {
-                let mut folders: Vec<String> =
-                    relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-                folders.pop();
-                out.push(Entry {
-                    folders,
-                    stem: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-                    relative: relative.to_string_lossy().into_owned(),
-                    record,
-                });
-            }
-            Err(error) => problems.push(format!("{}: {error}", relative.display())),
+        let record = result.or_else(|error| {
+            problems.push(format!("{}: {error}", relative.display()));
+            // It is there, or was a moment ago. The next scan tries again.
+            known.get(path).cloned().ok_or(())
+        });
+        if let Ok(record) = record {
+            let mut folders: Vec<String> =
+                relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            folders.pop();
+            out.push(Entry {
+                folders,
+                stem: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+                relative: relative.to_string_lossy().into_owned(),
+                record,
+            });
         }
     }
     out
@@ -743,6 +759,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(scan(LibraryKind::Movies, dir.path(), &HashMap::new()).is_err());
         assert!(scan(LibraryKind::Movies, &dir.path().join("gone"), &HashMap::new()).is_err());
+    }
+
+    /// A link to itself cannot be read by anyone, not even by root, who may read all else.
+    fn make_unreadable(path: &Path) {
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).unwrap();
+        } else {
+            std::fs::remove_file(path).unwrap();
+        }
+        std::os::unix::fs::symlink(path, path).unwrap();
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_not_gone() {
+        let (first, dir) = library(
+            LibraryKind::Movies,
+            &["Alien (1979)/Alien (1979).mkv", "Heat (1995).mkv", "Solaris (1972).mkv"],
+        );
+        let known: HashMap<_, _> =
+            first.items.iter().filter_map(|i| i.file.clone()).map(|f| (f.path.clone(), f)).collect();
+        make_unreadable(&dir.path().join("Alien (1979)"));
+        make_unreadable(&dir.path().join("Heat (1995).mkv"));
+        std::fs::remove_file(dir.path().join("Solaris (1972).mkv")).unwrap();
+
+        let second = scan(LibraryKind::Movies, dir.path(), &known).unwrap();
+        assert_eq!(outline(&second), ["Alien (1979)", "Heat (1995)"]);
+        assert_eq!(second.items[0].key, first.items[0].key);
+        assert!(second.problems.len() >= 2, "{:?}", second.problems);
+        // What was never read is not made up.
+        assert!(scan(LibraryKind::Movies, dir.path(), &HashMap::new()).unwrap().items.is_empty());
     }
 
     #[test]

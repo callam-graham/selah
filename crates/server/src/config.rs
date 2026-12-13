@@ -95,11 +95,21 @@ impl FromStr for Listen {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LibraryConfig {
-    /// From the name, so a library can move to another disk and keep its items.
+    /// From the name at first. `Store::adopt_libraries` then puts in the one the
+    /// library has had all along, so it can change its name or its disk and keep its items.
     pub id: String,
     pub name: String,
     pub kind: LibraryKind,
     pub root: PathBuf,
+}
+
+/// A name as it can stand in an address.
+fn slug(name: &str) -> String {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 impl FromStr for LibraryConfig {
@@ -113,12 +123,7 @@ impl FromStr for LibraryConfig {
         };
         let kind: LibraryKind = kind.parse()?;
         let name = name.filter(|n| !n.is_empty()).unwrap_or(kind.default_name()).to_owned();
-        let id: String = name
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join("-");
+        let id = slug(&name);
         if root.is_empty() || id.is_empty() {
             return Err("expected KIND=DIR or KIND:NAME=DIR".into());
         }

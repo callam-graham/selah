@@ -246,8 +246,10 @@ fn an_album_plays_without_a_gap_and_bit_for_bit() {
     let path = state.signal_path.unwrap();
     assert!(path.bit_perfect, "{path:?}");
     assert_eq!((path.sample_rate, path.sample_format.as_str()), (96_000, "i32"));
+    assert_eq!(state.finished, [0]);
     let state = rig.until("the end", |s| s.ended);
     assert!(!state.playing && state.error.is_none());
+    assert_eq!(state.finished, [0, 1, 2]);
     let heard = rig.heard();
     assert_eq!(heard.len(), 1, "the device was opened once");
     assert!(heard[0].1 == whole, "{} samples in, {} out, or not the same", whole.len(), heard[0].1.len());
@@ -258,7 +260,8 @@ fn a_new_rate_sets_the_device_again() {
     let files = vec![("a", file!("noise-16-44.flac").to_vec()), ("b", file!("noise-24-96.flac").to_vec())];
     let (rig, queue) = Rig::new(files, all_rates(), AudioSettings::default());
     rig.engine.play(queue, 0, 0);
-    rig.until("the end", |s| s.ended);
+    let state = rig.until("the end", |s| s.ended);
+    assert_eq!(state.finished, [0, 1]);
     let heard = rig.heard();
     assert_eq!(heard.iter().map(|(plan, _)| plan.rate).collect::<Vec<_>>(), [44_100, 96_000]);
     assert!(heard[0].1 == noise(40_000, 16));
@@ -296,6 +299,33 @@ fn seeking_pausing_and_skipping() {
     assert!(failed.error.unwrap().contains("cannot play missing"));
     rig.engine.stop();
     rig.until("stopped", |s| *s == PlayerState::default());
+}
+
+#[test]
+fn a_skipped_track_has_not_finished() {
+    let long = || wav(&noise(2 * 48_000 * 60, 16), 16, 48_000, 2);
+    let files = vec![("a", long()), ("b", long()), ("c", long()), ("d", file!("noise-16-44.flac").to_vec())];
+    let (rig, queue) = Rig::new(files, all_rates(), AudioSettings::default());
+    rig.engine.play(queue, 0, 0);
+    // What is known from before a command is never passed off as what came of it.
+    let settled = |what, index| {
+        let state = rig.until(what, |s| !s.busy);
+        assert_eq!(state.index, Some(index), "{what}");
+        state
+    };
+    settled("the start", 0);
+    rig.engine.skip_to(1);
+    rig.engine.skip_to(2);
+    assert!(settled("two skips", 2).finished.is_empty());
+    rig.engine.skip_to(3);
+    // It ran out by itself, and is the last: that one has finished.
+    assert_eq!(rig.until("the end", |s| s.ended).finished, [3]);
+    rig.engine.skip_to(3);
+    assert!(settled("starting it again", 3).finished.is_empty());
+
+    // The track that cannot be opened has not finished, but the one before it has.
+    rig.engine.play(vec![track("d"), track("missing")], 0, 0);
+    assert_eq!(rig.until("the missing file", |s| s.error.is_some()).finished, [0]);
 }
 
 #[test]

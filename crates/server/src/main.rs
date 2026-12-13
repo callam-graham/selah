@@ -37,10 +37,9 @@ async fn main() -> anyhow::Result<()> {
     std::fs::set_permissions(&args.data, std::fs::Permissions::from_mode(0o700))
         .with_context(|| format!("making {} private", args.data.display()))?;
 
-    let store = Store::open(&args.data.join("db")).await?;
+    let mut store = Store::open(&args.data.join("db")).await?;
     auth::bootstrap(&store, &args.admin_name, args.admin_password_file.as_deref()).await?;
-    let ids: Vec<String> = args.libraries.iter().map(|l| l.id.clone()).collect();
-    store.forget_other_libraries(&ids).await?;
+    store.adopt_libraries(&mut args.libraries).await?;
 
     let providers = Providers::new(selah_metadata::Config {
         tmdb_key,

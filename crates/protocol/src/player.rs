@@ -27,6 +27,49 @@ pub struct PlayerState {
     pub error: Option<String>,
     /// Set when the whole queue has played.
     pub ended: bool,
+    /// The places in the queue that were heard to their end, and not started again since.
+    pub finished: Vec<usize>,
+    /// Something was asked of the engine that it has not done yet, so the rest
+    /// may be about the time before.
+    pub busy: bool,
+}
+
+/// Decides when the place in what is being listened to is worth saving.
+#[derive(Clone, Debug, Default)]
+pub struct Listening {
+    /// Where listening began, until it has gone on for long enough to count.
+    began_at: Option<u64>,
+    /// What [`PlayerState::finished`] said last.
+    finished: Vec<usize>,
+}
+
+impl Listening {
+    /// Less than this is looking for something, and should not lose the place in it.
+    const ENOUGH_MS: u64 = 10_000;
+
+    /// Another item, from this place on.
+    pub fn begin(&mut self, position_ms: u64) {
+        self.began_at = Some(position_ms);
+    }
+
+    /// Another queue, so places in the old one mean nothing any more.
+    pub fn new_queue(&mut self) {
+        self.finished.clear();
+    }
+
+    pub fn is_worth_saving(&mut self, position_ms: u64) -> bool {
+        if self.began_at.is_some_and(|began| began.abs_diff(position_ms) >= Self::ENOUGH_MS) {
+            self.began_at = None;
+        }
+        self.began_at.is_none()
+    }
+
+    /// Those that finished since the last time.
+    pub fn newly_finished(&mut self, finished: &[usize]) -> Vec<usize> {
+        let new = finished.iter().copied().filter(|i| !self.finished.contains(i)).collect();
+        self.finished = finished.to_vec();
+        new
+    }
 }
 
 /// What happens to the samples between the file and the device. It says when
@@ -75,5 +118,37 @@ pub struct AudioSettings {
 impl Default for AudioSettings {
     fn default() -> Self {
         Self { device: None, gain_mode: GainMode::Off, volume: 1.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passing_by_does_not_lose_the_place() {
+        let mut listening = Listening::default();
+        listening.begin(0);
+        assert!(!listening.is_worth_saving(0));
+        assert!(!listening.is_worth_saving(9_000));
+        assert!(listening.is_worth_saving(10_000));
+        // Once it counts, so does going back.
+        assert!(listening.is_worth_saving(2_000));
+        listening.begin(60_000);
+        assert!(!listening.is_worth_saving(60_500));
+        assert!(listening.is_worth_saving(30_000));
+    }
+
+    #[test]
+    fn each_end_is_noticed_once() {
+        let mut listening = Listening::default();
+        assert_eq!(listening.newly_finished(&[0]), [0]);
+        assert_eq!(listening.newly_finished(&[0, 1, 2]), [1, 2]);
+        assert!(listening.newly_finished(&[0, 1, 2]).is_empty());
+        // Played again: it is not finished, and then it is.
+        assert!(listening.newly_finished(&[1, 2]).is_empty());
+        assert_eq!(listening.newly_finished(&[1, 2, 0]), [0]);
+        listening.new_queue();
+        assert_eq!(listening.newly_finished(&[0]), [0]);
     }
 }

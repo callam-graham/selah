@@ -61,6 +61,10 @@ struct Shared {
     /// Where playback is when nothing is sounding.
     resting: Option<(usize, u64, Option<u64>)>,
     segments: VecDeque<Segment>,
+    /// See [`PlayerState::finished`].
+    finished: Vec<usize>,
+    /// Commands that were sent and not obeyed yet.
+    waiting: usize,
     output: Option<(Arc<Control>, Plan)>,
     settings: AudioSettings,
 }
@@ -76,10 +80,37 @@ impl Shared {
         Some((segment, segment.duration_ms.map_or(position, |duration| position.min(duration))))
     }
 
-    fn state(&self) -> PlayerState {
+    /// Drop the segments before the one being heard. A segment follows another
+    /// only where a track follows the one before it, so those have finished.
+    fn settle(&mut self) {
+        let Some((control, _)) = &self.output else { return };
+        let played = control.played();
+        while self.segments.get(1).is_some_and(|second| second.start <= played) {
+            if let Some(done) = self.segments.pop_front() {
+                self.finish(done.index);
+            }
+            if let Some(index) = self.segments.front().map(|s| s.index) {
+                self.unfinish(index);
+            }
+        }
+    }
+
+    fn finish(&mut self, index: usize) {
+        self.unfinish(index);
+        self.finished.push(index);
+    }
+
+    fn unfinish(&mut self, index: usize) {
+        self.finished.retain(|&i| i != index);
+    }
+
+    fn state(&mut self) -> PlayerState {
+        self.settle();
         let mut state = PlayerState {
             playing: self.playing,
             ended: self.ended,
+            finished: self.finished.clone(),
+            busy: self.waiting > 0,
             error: self.error.clone(),
             ..PlayerState::default()
         };
@@ -181,8 +212,12 @@ impl Engine {
     }
 
     fn send(&self, command: Command) {
+        // Counted first, so that nobody sees the state from before without being told.
+        lock(&self.shared).waiting += 1;
         if self.commands.send(command).is_err() {
-            lock(&self.shared).error = Some("the audio engine has stopped".into());
+            let mut shared = lock(&self.shared);
+            shared.waiting = 0;
+            shared.error = Some("the audio engine has stopped".into());
         }
     }
 }
@@ -280,6 +315,8 @@ impl Worker {
                 }
             };
             self.obey(command);
+            let mut shared = lock(&self.shared);
+            shared.waiting = shared.waiting.saturating_sub(1);
         }
     }
 
@@ -289,6 +326,11 @@ impl Worker {
                 self.track = None;
                 self.queue = queue;
                 self.playing = true;
+                {
+                    let mut shared = lock(&self.shared);
+                    shared.segments.clear();
+                    shared.finished.clear();
+                }
                 self.start(index, position_ms);
             }
             Command::SetPlaying(playing) => self.set_playing(playing),
@@ -307,7 +349,11 @@ impl Worker {
                 self.queue.clear();
                 self.playing = false;
                 let mut shared = lock(&self.shared);
-                *shared = Shared { settings: shared.settings.clone(), ..Shared::default() };
+                *shared = Shared {
+                    settings: shared.settings.clone(),
+                    waiting: shared.waiting,
+                    ..Shared::default()
+                };
             }
             Command::Settings(settings) => self.settings(settings),
         }
@@ -363,6 +409,7 @@ impl Worker {
     /// Let go of the device, remembering where playback was.
     fn close(&mut self) {
         let mut shared = lock(&self.shared);
+        shared.settle();
         let resting = shared.heard().map(|(s, position)| (s.index, position, s.duration_ms));
         shared.resting = resting.or(shared.resting);
         shared.output = None;
@@ -395,7 +442,9 @@ impl Worker {
             shared.ended = false;
             shared.error = None;
             // So the interface moves at once, before anything is fetched.
+            shared.settle();
             shared.segments.clear();
+            shared.unfinish(index);
             let duration = self.queue.get(index).and_then(|track| track.duration_ms);
             shared.resting = Some((index, position_ms, duration));
         }
@@ -486,13 +535,12 @@ impl Worker {
             exact,
         };
         let mut shared = lock(&self.shared);
+        if shared.segments.is_empty() {
+            shared.unfinish(segment.index);
+        }
         shared.segments.push_back(segment);
         shared.output = Some((output.control.clone(), output.plan.clone()));
-        // Those before the one being heard are done with.
-        let played = output.control.played();
-        while shared.segments.get(1).is_some_and(|second| second.start <= played) {
-            shared.segments.pop_front();
-        }
+        shared.settle();
         drop(shared);
         self.track = Some(track);
         self.next = Next::Decode;
@@ -602,6 +650,21 @@ impl Worker {
         let since = *self.silent_since.get_or_insert_with(Instant::now);
         if since.elapsed() < TAIL {
             return false;
+        }
+        {
+            // A track that could not be read on has not finished; the one before
+            // a track that could not be opened has.
+            let mut shared = lock(&self.shared);
+            shared.settle();
+            let last = shared.segments.front().map(|s| s.index);
+            let finished = match &self.next {
+                Next::Decode => None,
+                Next::Fail(failed, ..) => last.filter(|index| index != failed),
+                Next::Reopen(_) | Next::End => last,
+            };
+            if let Some(index) = finished {
+                shared.finish(index);
+            }
         }
         match std::mem::replace(&mut self.next, Next::End) {
             Next::Decode => self.next = Next::Decode,
