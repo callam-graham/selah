@@ -47,8 +47,6 @@ for title in "Airbag" "Paranoid Android"; do
 done
 
 video 20 500 "$out/Home Videos/2024/2024-07-01 - Canoe trip.mp4" -c:v libx264 -c:a aac
-audio 120 180 "$out/Podcasts/In Our Time/2024-02-01 - Hypatia.mp3" -ar 44100 -b:a 128k
-audio 120 160 "$out/Podcasts/In Our Time/2024-02-08 - The Nibelungenlied.opus" -ar 48000 -c:a libopus
 
 audio 90 140 "$out/Audiobooks/Mary Shelley/Frankenstein (1818)/01 - Letters.mp3" -ar 44100 -b:a 64k
 audio 90 150 "$out/Audiobooks/Mary Shelley/Frankenstein (1818)/02 - Chapter 1.mp3" -ar 44100 -b:a 64k

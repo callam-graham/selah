@@ -3,9 +3,7 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use selah_protocol::player::{AudioSettings, GainMode};
-use selah_protocol::{
-    AwayDisk, Library, LibraryKind, NewUser, PasswordChange, PodcastResult, ScanStatus, User,
-};
+use selah_protocol::{AwayDisk, Library, NewUser, PasswordChange, ScanStatus, User};
 
 use crate::widgets::ErrorNote;
 use crate::{Session, api, native};
@@ -19,7 +17,6 @@ pub fn SettingsPage() -> impl IntoView {
         {native::available().then(|| view! { <Audio /> })}
         <Show when=move || session.is_admin()>
             <Scanning />
-            <Podcasts />
             <Users />
         </Show>
         <Account />
@@ -231,8 +228,7 @@ fn LeftOut() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let forget = move |library: Library| {
         let question = format!(
-            "Forget {}? What was watched and heard in it, and its podcast subscriptions, cannot be brought back. \
-             No files are touched.",
+            "Forget {}? What was watched and heard in it cannot be brought back. No files are touched.",
             library.name
         );
         if window().confirm_with_message(&question) != Ok(true) {
@@ -268,68 +264,6 @@ fn LeftOut() -> impl IntoView {
             </ul>
         </Show>
         {move || error.get().map(|message| view! { <ErrorNote message /> })}
-    }
-}
-
-#[component]
-fn Podcasts() -> impl IntoView {
-    let libraries = LocalResource::new(api::libraries);
-    let library = move || {
-        let all = libraries.get()?.ok()?;
-        all.into_iter().find(|l| l.kind == LibraryKind::Podcasts).map(|l| l.id)
-    };
-    let text = RwSignal::new(String::new());
-    let results = RwSignal::new(Vec::<PodcastResult>::new());
-    let message = RwSignal::new(None::<Result<String, String>>);
-    let subscribe = move |url: String| {
-        let Some(library) = library() else { return };
-        message.set(None);
-        spawn_local(async move {
-            let result = api::subscribe(library, url).await;
-            message.set(Some(result.map(|p| format!("Subscribed to {}.", p.title))));
-        });
-    };
-    let submit = move |event: SubmitEvent| {
-        event.prevent_default();
-        let text = text.get_untracked().trim().to_owned();
-        if text.starts_with("http://") || text.starts_with("https://") {
-            subscribe(text);
-            return;
-        }
-        spawn_local(async move {
-            match api::search_podcasts(&text).await {
-                Ok(found) => results.set(found),
-                Err(e) => message.set(Some(Err(e))),
-            }
-        });
-    };
-    view! {
-        <Show when=move || library().is_some()>
-            <section>
-                <h2>"Podcasts"</h2>
-                <form class="inline" on:submit=submit>
-                    <input placeholder="Name, or a feed's address" aria-label="Podcast" bind:value=text required />
-                    <button>"Find"</button>
-                </form>
-                {move || {
-                    message
-                        .get()
-                        .map(|m| match m {
-                            Ok(text) => view! { <p role="status">{text}</p> }.into_any(),
-                            Err(message) => view! { <ErrorNote message /> }.into_any(),
-                        })
-                }}
-                <ul class="rows">
-                    <For each=move || results.get() key=|r| r.feed_url.clone() let:result>
-                        <li class="row">
-                            {result.artwork_url.clone().map(|url| view! { <img src=url alt="" loading="lazy" /> })}
-                            <span><strong>{result.title.clone()}</strong> <small>{result.author.clone()}</small></span>
-                            <button on:click=move |_| subscribe(result.feed_url.clone())>"Subscribe"</button>
-                        </li>
-                    </For>
-                </ul>
-            </section>
-        </Show>
     }
 }
 

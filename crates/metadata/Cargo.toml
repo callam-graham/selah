@@ -1,6 +1,6 @@
 [package]
 name = "selah-metadata"
-description = "Looks up films, shows, music, books and podcasts for selah"
+description = "Looks up films, shows, music and books for selah"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-quick-xml = "0.42"
 reqwest.workspace = true
 selah-protocol.workspace = true
 serde.workspace = true

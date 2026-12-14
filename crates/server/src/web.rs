@@ -65,7 +65,7 @@ fn content_security_policy(html: &str) -> String {
     }
     format!(
         "default-src 'self'; script-src {scripts}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+         img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     )
 }
 

@@ -25,7 +25,6 @@ fn providers(base: &str, tmdb_key: Option<&str>) -> Providers {
         cover_art: base.into(),
         open_library: base.into(),
         open_library_covers: base.into(),
-        itunes: base.into(),
     };
     let config =
         Config { tmdb_key: tmdb_key.map(Into::into), language: "en-US".into(), user_agent: "test".into() };

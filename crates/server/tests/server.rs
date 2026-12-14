@@ -390,24 +390,24 @@ async fn forgetting_a_disk_and_a_library() {
 async fn a_library_keeps_its_items_when_it_is_renamed_or_left_out() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("db")).await.unwrap();
-    assert_eq!(adopt(&mut store, &["podcasts=/p", "movies=/m"]).await, ["podcasts", "movies"]);
-    let podcast: Row = serde_json::from_value(json!({
-        "id": "abc", "library_id": "podcasts", "kind": "podcast", "origin": "feed",
-        "sort": "cast", "search": "cast", "added_at": 1, "feed_url": "https://example.org/feed",
-        "local": {"title": "Cast", "genres": [], "external_ids": {}},
+    assert_eq!(adopt(&mut store, &["music=/p", "movies=/m"]).await, ["music", "movies"]);
+    let album: Row = serde_json::from_value(json!({
+        "id": "abc", "library_id": "music", "kind": "album",
+        "sort": "blue", "search": "blue", "added_at": 1,
+        "local": {"title": "Blue", "genres": [], "external_ids": {}},
     }))
     .unwrap();
-    store.put_items(&[podcast]).await.unwrap();
+    store.put_items(&[album]).await.unwrap();
 
-    assert_eq!(adopt(&mut store, &["podcasts:To Hear=/p"]).await, ["podcasts"]);
+    assert_eq!(adopt(&mut store, &["music:To Hear=/p"]).await, ["music"]);
     assert!(store.item("abc").await.unwrap().is_some());
 
     // Out of sight while it is left out, and back with it.
     adopt(&mut store, &["movies=/m"]).await;
     assert!(store.item("abc").await.unwrap().is_none());
     assert!(store.items(&["abc".into()]).await.unwrap().is_empty());
-    assert!(store.search("cast", 10).await.unwrap().is_empty());
-    adopt(&mut store, &["podcasts:To Hear=/p"]).await;
-    assert_eq!(store.search("cast", 10).await.unwrap().len(), 1);
+    assert!(store.search("blue", 10).await.unwrap().is_empty());
+    adopt(&mut store, &["music:To Hear=/p"]).await;
+    assert_eq!(store.search("blue", 10).await.unwrap().len(), 1);
     assert_eq!(store.items(&["abc".into()]).await.unwrap().len(), 1);
 }

@@ -4,7 +4,7 @@
    disk (read-only)          public sites
         │                         │
   selah-media               selah-metadata
-  names, tags, streams      TMDB, TVmaze, MusicBrainz, Open Library, feeds
+  names, tags, streams      TMDB, TVmaze, MusicBrainz, Open Library
         └───────────┬─────────────┘
                selah-server ──── SurrealDB (embedded, in --data)
                HTTP: /api  /media  /images  and the web interface
@@ -31,7 +31,7 @@ pins crate by crate, has none of the GUI's dependencies.
 
 **The disk is the truth.** Items are derived from files, and an item's
 identifier from its library and path, so the database can be deleted and
-rebuilt; only users, subscriptions and progress are lost. Progress outlives an
+rebuilt; only users and progress are lost. Progress outlives an
 item, in case it comes back. A library that is missing or empty is taken for a
 disk that is not mounted, and nothing is removed.
 Likewise, files in a folder that cannot be read are kept as they were, and so
@@ -42,8 +42,8 @@ of a library are on one filesystem, an emptied folder is an emptied folder.
 
 **The configuration deletes nothing.** A library gets its identifier from its
 first name and keeps it when its name or its directory changes (not both at
-once). One that is left out is hidden, with its items and subscriptions, and is
-back when it is configured again. An administrator can forget it for good.
+once). One that is left out is hidden, with its items, and is back when it is
+configured again. An administrator can forget it for good.
 
 **What the file says and what a site says are stored apart** (`Row::local` and
 `Row::remote`) and merged when read. A scan replaces one and leaves the other.
@@ -69,6 +69,5 @@ media and images. The apps put the second in addresses (`?t=`), because
 browser uses neither: it has an `HttpOnly`, `SameSite=Strict` cookie. The
 database holds hashes of both tokens.
 
-**Clients talk only to the server**, also for artwork and podcasts, so what
-the household watches is not spread over a dozen sites. The exception is the
-covers shown while searching for a podcast to subscribe to.
+**Clients talk only to the server**, also for artwork, so what the household
+watches is not spread over a dozen sites.

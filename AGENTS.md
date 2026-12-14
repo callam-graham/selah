@@ -1,8 +1,8 @@
 # selah
 
-A private media server for a homelab, in Rust: films, TV, music, home videos,
-podcasts and audiobooks, with a web interface and apps for the desktop and
-Android. Read [docs/architecture.md](docs/architecture.md) first.
+A private media server for a homelab, in Rust: films, TV, music, home videos
+and audiobooks, with a web interface and apps for the desktop and Android.
+Read [docs/architecture.md](docs/architecture.md) first.
 
 ## selah is part of the ruix ecosystem
 

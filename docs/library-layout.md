@@ -64,17 +64,6 @@ on compilations. ReplayGain tags are read.
 
 Any folders. A date at the start of a name is used: `2024-07-01 - Canoe trip.mp4`.
 
-## Podcasts (`podcasts`)
-
-```
-Podcasts/
-  In Our Time/
-    2024-02-01 - Hypatia.mp3
-```
-
-An administrator can also subscribe to feeds in the settings. Those episodes
-are streamed from the publisher through the server, and not stored.
-
 ## Audiobooks (`audiobooks`)
 
 ```

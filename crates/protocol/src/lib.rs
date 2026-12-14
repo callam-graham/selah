@@ -21,13 +21,12 @@ pub enum LibraryKind {
     Shows,
     Music,
     HomeVideos,
-    Podcasts,
     Audiobooks,
 }
 
 impl LibraryKind {
-    pub const ALL: [LibraryKind; 6] =
-        [Self::Movies, Self::Shows, Self::Music, Self::HomeVideos, Self::Podcasts, Self::Audiobooks];
+    pub const ALL: [LibraryKind; 5] =
+        [Self::Movies, Self::Shows, Self::Music, Self::HomeVideos, Self::Audiobooks];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -35,7 +34,6 @@ impl LibraryKind {
             Self::Shows => "shows",
             Self::Music => "music",
             Self::HomeVideos => "home_videos",
-            Self::Podcasts => "podcasts",
             Self::Audiobooks => "audiobooks",
         }
     }
@@ -47,7 +45,6 @@ impl LibraryKind {
             Self::Shows => "TV Shows",
             Self::Music => "Music",
             Self::HomeVideos => "Home Videos",
-            Self::Podcasts => "Podcasts",
             Self::Audiobooks => "Audiobooks",
         }
     }
@@ -91,8 +88,6 @@ pub enum ItemKind {
     Album,
     Track,
     HomeVideo,
-    Podcast,
-    PodcastEpisode,
     /// Playable itself when it is one file; otherwise its parts are.
     Audiobook,
     /// One file of an audiobook split over several.
@@ -107,13 +102,13 @@ impl ItemKind {
 
     /// Whether the item is played by an audio player.
     pub fn is_audio(self) -> bool {
-        matches!(self, Self::Track | Self::PodcastEpisode | Self::Audiobook | Self::AudiobookPart)
+        matches!(self, Self::Track | Self::Audiobook | Self::AudiobookPart)
     }
 
     /// Whether half-finished items should be offered for resuming. Nobody wants
     /// to resume a three-minute song.
     pub fn is_resumable(self) -> bool {
-        self.is_video() || matches!(self, Self::PodcastEpisode | Self::Audiobook | Self::AudiobookPart)
+        self.is_video() || matches!(self, Self::Audiobook | Self::AudiobookPart)
     }
 }
 
@@ -331,20 +326,6 @@ pub struct AwayDisk {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ForgetDisk {
     pub path: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PodcastResult {
-    pub title: String,
-    pub author: Option<String>,
-    pub feed_url: String,
-    pub artwork_url: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Subscribe {
-    pub library_id: String,
-    pub feed_url: String,
 }
 
 /// The body of every error response.

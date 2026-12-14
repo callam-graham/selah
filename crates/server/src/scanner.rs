@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 
 use crate::config::LibraryConfig;
 use crate::store::{Art, Row, now_ms, refresh_derived};
-use crate::{App, AppState, podcasts};
+use crate::{App, AppState};
 
 /// Ask again about works no site knew, in case one does by now.
 const RETRY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -86,12 +86,6 @@ pub async fn scan_all(app: &AppState, offline: bool) {
     }
     if !offline {
         for library in &app.libraries {
-            if library.kind == LibraryKind::Podcasts {
-                app.scanner.activity(format!("Checking the feeds in {}", library.name));
-                for problem in podcasts::refresh(app, &library.id).await {
-                    app.scanner.problem(problem);
-                }
-            }
             app.scanner.activity(format!("Looking up {}", library.name));
             if let Err(error) = enrich(app, library).await {
                 app.scanner.problem(format!("{}: {error:#}", library.name));
@@ -157,8 +151,8 @@ async fn enrich(app: &App, library: &LibraryConfig) -> anyhow::Result<()> {
         LibraryKind::Shows => ItemKind::Show,
         LibraryKind::Music => ItemKind::Album,
         LibraryKind::Audiobooks => ItemKind::Audiobook,
-        // Nobody else knows about home videos, and feeds describe themselves.
-        LibraryKind::HomeVideos | LibraryKind::Podcasts => return Ok(()),
+        // Nobody else knows about home videos.
+        LibraryKind::HomeVideos => return Ok(()),
     };
     let mut children: HashMap<&str, Vec<&Row>> = HashMap::new();
     for row in &rows {

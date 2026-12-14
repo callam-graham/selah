@@ -101,7 +101,7 @@ pub fn scan(kind: LibraryKind, root: &Path, known: &Known) -> io::Result<Scan> {
     let mut scan = Scan::default();
     let wanted: fn(&Path) -> bool = match kind {
         LibraryKind::Movies | LibraryKind::Shows | LibraryKind::HomeVideos => probe::is_video,
-        LibraryKind::Music | LibraryKind::Podcasts | LibraryKind::Audiobooks => probe::is_audio,
+        LibraryKind::Music | LibraryKind::Audiobooks => probe::is_audio,
     };
     std::fs::read_dir(root)?;
     if is_bare(root) {
@@ -142,7 +142,6 @@ pub fn scan(kind: LibraryKind, root: &Path, known: &Known) -> io::Result<Scan> {
         LibraryKind::Shows => shows(root, files, &mut scan),
         LibraryKind::Music => music(root, files, &mut scan),
         LibraryKind::HomeVideos => home_videos(files, &mut scan),
-        LibraryKind::Podcasts => podcasts(root, files, &mut scan),
         LibraryKind::Audiobooks => audiobooks(root, files, &mut scan),
     }
     Ok(scan)
@@ -552,44 +551,6 @@ fn music(root: &Path, files: Vec<Entry>, scan: &mut Scan) {
     }
 }
 
-fn podcasts(root: &Path, files: Vec<Entry>, scan: &mut Scan) {
-    let mut shows: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
-    for file in files {
-        match file.folders.first() {
-            Some(folder) => shows.entry(folder.clone()).or_default().push(file),
-            None => scan.problems.push(format!("{}: not in a podcast's folder", file.relative)),
-        }
-    }
-    for (folder, files) in shows {
-        let key = format!("podcast:{folder}");
-        let mut podcast = ScannedItem::new(ItemKind::Podcast, key.clone(), names::title_year(&folder).title);
-        podcast.byline = common(&files, |f| f.record.tags.artist.clone());
-        podcast.poster = art::poster(&root.join(&folder));
-        podcast.embedded_poster =
-            files.iter().find(|f| f.record.tags.has_picture).map(|f| f.record.path.clone());
-        let title = podcast.title.clone();
-        scan.items.push(podcast);
-        for file in files {
-            let (date, name) = names::dated(&file.stem);
-            let tags = &file.record.tags;
-            let name = tags.title.clone().unwrap_or(name);
-            let mut item = ScannedItem::new(
-                ItemKind::PodcastEpisode,
-                format!("podcast_episode:{}", file.relative),
-                name,
-            );
-            item.parent = Some(key.clone());
-            item.byline = Some(title.clone());
-            item.date = date.or_else(|| tags.date.clone());
-            item.year = item.date.as_deref().and_then(|d| d.get(..4)?.parse().ok());
-            item.index = tags.track;
-            item.overview = tags.description.clone();
-            item.file = Some(file.record);
-            scan.items.push(item);
-        }
-    }
-}
-
 fn audiobooks(root: &Path, files: Vec<Entry>, scan: &mut Scan) {
     let mut by_folder: BTreeMap<Vec<String>, Vec<Entry>> = BTreeMap::new();
     for file in files {
@@ -807,12 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn podcasts_and_home_videos() {
-        let (scan, _dir) =
-            library(LibraryKind::Podcasts, &["In Our Time/2024-02-01 - Hypatia.mp3", "stray.mp3"]);
-        assert_eq!(outline(&scan), ["In Our Time", "In Our Time > Hypatia (2024)"]);
-        assert_eq!(scan.problems.len(), 1);
-
+    fn home_videos_have_dates() {
         let (scan, _dir) = library(LibraryKind::HomeVideos, &["2019/2019-07-04 Beach.mp4", "Birthday.mov"]);
         assert_eq!(outline(&scan), ["Beach (2019)", "Birthday"]);
     }

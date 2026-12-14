@@ -28,7 +28,7 @@ fn show(detail: ItemDetail) -> impl IntoView {
         .map(|i| view! { <div class="backdrop" style:background-image=format!("url('{}')", api::backdrop(&i.id))></div> });
     let byline = match item.kind {
         // The breadcrumb already says so.
-        ItemKind::Season | ItemKind::Episode | ItemKind::PodcastEpisode | ItemKind::AudiobookPart => None,
+        ItemKind::Season | ItemKind::Episode | ItemKind::AudiobookPart => None,
         _ => item.byline.clone(),
     };
     view! {
@@ -58,9 +58,7 @@ fn show(detail: ItemDetail) -> impl IntoView {
 fn facts(item: &Item, children: &[Item]) -> Vec<String> {
     let mut out = Vec::new();
     match (item.kind, &item.date) {
-        (ItemKind::Episode | ItemKind::PodcastEpisode | ItemKind::HomeVideo, Some(date)) => {
-            out.push(date.clone())
-        }
+        (ItemKind::Episode | ItemKind::HomeVideo, Some(date)) => out.push(date.clone()),
         _ => out.extend(item.year.map(|y| y.to_string())),
     }
     let duration = item.media.as_ref().and_then(|m| m.duration_ms).or_else(|| {
@@ -107,15 +105,9 @@ fn Actions(item: Item, children: Vec<Item>) -> impl IntoView {
     if !queue.iter().any(|i| i.kind.is_audio() && i.is_playable()) {
         return ().into_any();
     }
-    // Episodes are listed newest first and are not parts of a whole.
-    let ordered = queue[0].kind != ItemKind::PodcastEpisode || queue.len() == 1;
-    let (index, position) = if ordered { resume_point(&queue) } else { (0, 0) };
+    let (index, position) = resume_point(&queue);
     let resuming = index > 0 || position > 0;
-    let label = match (ordered, resuming) {
-        (false, _) => "Play the latest",
-        (true, true) => "Resume",
-        (true, false) => "Play",
-    };
+    let label = if resuming { "Resume" } else { "Play" };
     let from_start = queue.clone();
     view! {
         <p class="actions">
@@ -228,10 +220,9 @@ fn TrackList(tracks: Vec<Item>) -> impl IntoView {
                     let id = item.id.clone();
                     let resume = item.progress.as_ref().filter(|p| !p.finished).map_or(0, |p| p.position_ms);
                     let resume = if item.kind.is_resumable() { resume } else { 0 };
-                    let number = match (item.kind, item.group_index, item.index) {
-                        (ItemKind::PodcastEpisode, ..) => item.date.clone().unwrap_or_default(),
-                        (_, Some(disc), Some(n)) if discs => format!("{disc}.{n}"),
-                        (_, _, Some(n)) => n.to_string(),
+                    let number = match (item.group_index, item.index) {
+                        (Some(disc), Some(n)) if discs => format!("{disc}.{n}"),
+                        (_, Some(n)) => n.to_string(),
                         _ => String::new(),
                     };
                     view! {

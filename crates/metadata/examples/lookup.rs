@@ -1,5 +1,5 @@
 //! Try a lookup against the real sites:
-//! `cargo run -p selah-metadata --example lookup -- (movie|show|album|audiobook|podcast) TITLE [YEAR|CREATOR]`
+//! `cargo run -p selah-metadata --example lookup -- (movie|show|album|audiobook) TITLE [YEAR|CREATOR]`
 //! TMDB_KEY is used if it is set.
 
 use std::collections::BTreeMap;
@@ -36,11 +36,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         "album" => println!("{:#?}", providers.album(query).await?),
         "audiobook" => println!("{:#?}", providers.audiobook(query).await?),
-        "podcast" => {
-            for hit in providers.search_podcasts(title).await?.iter().take(5) {
-                println!("{} <{}>", hit.title, hit.feed_url);
-            }
-        }
         other => return Err(format!("unknown kind {other}").into()),
     }
     Ok(())

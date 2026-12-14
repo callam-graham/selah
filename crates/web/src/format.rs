@@ -34,7 +34,6 @@ pub fn subtitle(item: &Item) -> String {
             };
             [item.byline.clone().unwrap_or_default(), number].join(" · ")
         }
-        ItemKind::PodcastEpisode => item.byline.clone().or(item.date.clone()).unwrap_or_default(),
         ItemKind::HomeVideo => item.date.clone().unwrap_or_default(),
         _ => item.byline.clone().into_iter().chain(year).collect::<Vec<_>>().join(" · "),
     }
@@ -50,8 +49,6 @@ pub fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Album => "Album",
         ItemKind::Track => "Track",
         ItemKind::HomeVideo => "Home video",
-        ItemKind::Podcast => "Podcast",
-        ItemKind::PodcastEpisode => "Podcast episode",
         ItemKind::Audiobook => "Audiobook",
         ItemKind::AudiobookPart => "Audiobook part",
     }

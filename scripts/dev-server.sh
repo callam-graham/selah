@@ -10,5 +10,4 @@ web=crates/web/dist
 command -v ffmpeg >/dev/null && set -- --ffmpeg ffmpeg "$@"
 exec cargo run -p selah-server -- --data data --admin-password-file data/admin.password \
     --library "movies=dev-media/Movies" --library "shows=dev-media/Shows" --library "music=dev-media/Music" \
-    --library "home_videos=dev-media/Home Videos" --library "podcasts=dev-media/Podcasts" \
-    --library "audiobooks=dev-media/Audiobooks" "$@"
+    --library "home_videos=dev-media/Home Videos" --library "audiobooks=dev-media/Audiobooks" "$@"

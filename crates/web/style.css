@@ -83,7 +83,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .row .number { color: var(--quiet); white-space: nowrap; }
 .row strong { font-weight: 500; display: block; }
 .row small { display: block; }
-.row img { width: 48px; border-radius: 4px; display: block; }
 .row.current strong { color: var(--accent); }
 .clamp { display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 

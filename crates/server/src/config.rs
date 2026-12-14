@@ -20,7 +20,7 @@ pub struct Args {
     pub data: PathBuf,
 
     /// A library, as KIND=DIR or KIND:NAME=DIR. Repeat for more. Kinds: movies, shows,
-    /// music, home_videos, podcasts, audiobooks. In the environment, separate them with ';'
+    /// music, home_videos, audiobooks. In the environment, separate them with ';'
     #[arg(
         long = "library",
         env = "SELAH_LIBRARIES",

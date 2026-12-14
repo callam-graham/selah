@@ -20,7 +20,7 @@ use surrealdb::engine::local::{Db, SurrealKv};
 use crate::config::{LibraryConfig, slug};
 
 /// Raised when stored documents change shape. `migrate` brings older databases up to it.
-const SCHEMA: u64 = 1;
+const SCHEMA: u64 = 2;
 
 const DEFINITIONS: &str = "
     DEFINE TABLE IF NOT EXISTS item SCHEMALESS;
@@ -35,6 +35,17 @@ const DEFINITIONS: &str = "
     DEFINE INDEX IF NOT EXISTS progress_user ON progress FIELDS user_id, updated_at;
     DEFINE TABLE IF NOT EXISTS library SCHEMALESS;
     DEFINE TABLE IF NOT EXISTS meta SCHEMALESS;
+";
+
+/// To schema 2. selah had podcasts before, in files and from feeds.
+const WITHOUT_PODCASTS: &str = "
+    BEGIN;
+    LET $items = (SELECT VALUE record::id(id) FROM item WHERE kind IN ['podcast', 'podcast_episode']);
+    DELETE progress WHERE item_id IN $items;
+    DELETE item WHERE kind IN ['podcast', 'podcast_episode'];
+    DELETE library WHERE kind = 'podcasts';
+    UPDATE item UNSET origin, enclosure, feed_url;
+    COMMIT;
 ";
 
 /// Documents written in one transaction.
@@ -64,7 +75,6 @@ pub struct Row {
     pub library_id: String,
     pub parent_id: Option<String>,
     pub kind: ItemKind,
-    pub origin: Origin,
     /// Sorts siblings: numbers first, then the title.
     pub sort: String,
     /// Lower-case title and byline, for searching.
@@ -77,20 +87,8 @@ pub struct Row {
     /// When a metadata site was last asked, whatever it said.
     pub looked_up_at: Option<u64>,
     pub file: Option<FileRecord>,
-    pub enclosure: Option<Enclosure>,
-    /// Set on a subscribed podcast.
-    pub feed_url: Option<String>,
     pub poster: Option<Art>,
     pub backdrop: Option<Art>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Origin {
-    /// Found on disk, and removed when it is no longer there.
-    Disk,
-    /// From a podcast's feed.
-    Feed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -104,13 +102,6 @@ pub struct Local {
     pub overview: Option<String>,
     pub genres: Vec<String>,
     pub external_ids: BTreeMap<String, String>,
-}
-
-/// A podcast episode that is somewhere else.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Enclosure {
-    pub url: String,
-    pub media: MediaInfo,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -210,7 +201,10 @@ impl Store {
                 "the database is from a newer selah (schema {version}; this one knows {SCHEMA})"
             );
         }
-        // Migrations from `version` go here, each idempotent.
+        // Each is idempotent, and so are they all together.
+        if version.is_some_and(|v| v < 2) {
+            self.run(WITHOUT_PODCASTS, vec![]).await.context("removing podcasts from the database")?;
+        }
         self.run("UPSERT meta:schema SET version = $version", vec![("version", json!(SCHEMA))]).await
     }
 
@@ -344,13 +338,8 @@ impl Store {
 
     /// Make the stored library match what was found on disk, keeping metadata and dates.
     pub async fn sync(&self, library: &str, scanned: Vec<ScannedItem>) -> anyhow::Result<Changes> {
-        let mut old: HashMap<String, Row> = self
-            .library_rows(library)
-            .await?
-            .into_iter()
-            .filter(|r| r.origin == Origin::Disk)
-            .map(|r| (r.id.clone(), r))
-            .collect();
+        let mut old: HashMap<String, Row> =
+            self.library_rows(library).await?.into_iter().map(|r| (r.id.clone(), r)).collect();
         let now = now_ms();
         let mut changes = Changes::default();
         let mut writes = Vec::new();
@@ -424,7 +413,7 @@ impl Store {
     /// Give the configured libraries the identifiers they had before, and show only them.
     ///
     /// Nothing is deleted for a library that is not configured any more. It may be a
-    /// slip, and subscriptions are nowhere but in the database.
+    /// slip, and looking everything up again takes long.
     pub async fn adopt_libraries(&mut self, libraries: &mut [LibraryConfig]) -> anyhow::Result<()> {
         let known: Vec<LibraryRow> =
             self.rows("SELECT *, record::id(id) AS id FROM library ORDER BY id", vec![]).await?;
@@ -664,7 +653,6 @@ fn row_from_scan(library: &str, item: ScannedItem, now: u64) -> Row {
         library_id: library.to_owned(),
         parent_id: item.parent.map(|p| item_id(library, &p)),
         kind: item.kind,
-        origin: Origin::Disk,
         sort: String::new(),
         search: String::new(),
         added_at: now,
@@ -682,8 +670,6 @@ fn row_from_scan(library: &str, item: ScannedItem, now: u64) -> Row {
         remote: None,
         looked_up_at: None,
         file: item.file,
-        enclosure: None,
-        feed_url: None,
         poster: item.poster.map(Art::File).or(item.embedded_poster.map(Art::Embedded)),
         backdrop: item.backdrop.map(Art::File),
     };
@@ -703,7 +689,7 @@ pub fn refresh_derived(row: &mut Row) {
         // An artist's records in the order they came out.
         ItemKind::Album => format!("{:05} {name}", l.year.unwrap_or(99_999)),
         // Newest first: each digit of the date is subtracted from nine.
-        ItemKind::PodcastEpisode | ItemKind::HomeVideo => {
+        ItemKind::HomeVideo => {
             let date = l.date.as_deref().unwrap_or("0000-00-00");
             let inverted: String =
                 date.chars().map(|c| c.to_digit(10).map_or(c, |d| char::from(b'9' - d as u8))).collect();
@@ -725,7 +711,7 @@ impl Row {
     }
 
     pub fn media(&self) -> Option<&MediaInfo> {
-        self.file.as_ref().map(|f| &f.media).or(self.enclosure.as_ref().map(|e| &e.media))
+        self.file.as_ref().map(|f| &f.media)
     }
 
     /// What a client sees: the file's own description, filled in from metadata sites.
@@ -792,14 +778,54 @@ mod tests {
     #[test]
     fn libraries_keep_their_identifiers() {
         let known = &mut Vec::new();
-        assert_eq!(configure(known, &["movies=/a", "podcasts=/p"]), ["movies", "podcasts"]);
+        assert_eq!(configure(known, &["movies=/a", "music=/p"]), ["movies", "music"]);
         // Another name, another disk, and left out for a while.
         assert_eq!(configure(known, &["movies:Films=/a"]), ["movies"]);
-        assert_eq!(configure(known, &["movies:Films=/b", "podcasts=/p"]), ["movies", "podcasts"]);
+        assert_eq!(configure(known, &["movies:Films=/b", "music=/p"]), ["movies", "music"]);
         // A new library with a name that was given up does not get the old one's items.
         assert_eq!(configure(known, &["movies=/c", "movies:Films=/b"]), ["movies-2", "movies"]);
         assert_eq!(configure(known, &["movies:Films=/b", "movies=/c"]), ["movies", "movies-2"]);
         // The same directory as something else is another library.
         assert_eq!(configure(known, &["home_videos:Clips=/b", "movies:Films=/b"]), ["clips", "movies"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn podcasts_leave_an_older_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        // As schema 1 had them.
+        store
+            .run(
+                "UPDATE meta:schema SET version = 1;
+                 FOR $kind IN ['podcast', 'podcast_episode', 'movie'] {
+                     CREATE type::record('item', $kind) CONTENT {
+                         library_id: IF $kind = 'movie' { 'movies' } ELSE { 'podcasts' }, parent_id: NULL,
+                         kind: $kind, origin: 'disk', sort: $kind, search: $kind, added_at: 1,
+                         local: { title: $kind, genres: [], external_ids: {} },
+                         enclosure: NULL, feed_url: NULL };
+                     CREATE type::record('progress', $kind) CONTENT {
+                         user_id: 'u', item_id: $kind, position_ms: 20000, finished: false, updated_at: 1 };
+                 };
+                 CREATE library:podcasts CONTENT { name: 'P', kind: 'podcasts', root: '/p', disks: [] };
+                 CREATE library:movies CONTENT { name: 'Movies', kind: 'movies', root: '/m', disks: [] };",
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        for _ in 0..2 {
+            store.migrate().await.unwrap();
+            let items: Vec<Value> =
+                store.rows("SELECT *, record::id(id) AS id FROM item", vec![]).await.unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["id"], "movie");
+            assert!(["origin", "enclosure", "feed_url"].iter().all(|f| items[0].get(f).is_none()));
+            assert_eq!(store.library_rows("movies").await.unwrap().len(), 1);
+            assert_eq!(store.in_progress("u", 10).await.unwrap(), ["movie"]);
+            let left = store.left_out_libraries().await.unwrap();
+            assert_eq!(left.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["movies"]);
+        }
+        let version: Option<Value> = store.one("SELECT version FROM meta:schema", vec![]).await.unwrap();
+        assert_eq!(version.unwrap()["version"], SCHEMA);
     }
 }

@@ -27,10 +27,6 @@ impl Error {
     pub fn unauthorized() -> Self {
         Self::Client(StatusCode::UNAUTHORIZED, "Sign in first.".into())
     }
-
-    pub fn bad_gateway(message: impl Into<String>) -> Self {
-        Self::Client(StatusCode::BAD_GATEWAY, message.into())
-    }
 }
 
 impl<E: Into<anyhow::Error>> From<E> for Error {

@@ -1,7 +1,7 @@
 # selah
 
-A private media server for a homelab: films, TV, music, home videos, podcasts
-and audiobooks. The server, the web interface and the audio engine are written
+A private media server for a homelab: films, TV, music, home videos and
+audiobooks. The server, the web interface and the audio engine are written
 in Rust.
 
 **It is young.** It works, it has tests, and it has not been lived with yet.

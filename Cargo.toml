@@ -20,7 +20,7 @@ selah-protocol = { path = "crates/protocol" }
 selah-media = { path = "crates/media" }
 selah-metadata = { path = "crates/metadata" }
 anyhow = "1"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "stream", "gzip"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -8,7 +8,7 @@ use gloo_net::http::{Request, RequestBuilder, Response};
 use selah_protocol::playback::PlaybackMode;
 use selah_protocol::{
     ApiError, AwayDisk, ForgetDisk, Home, Item, ItemDetail, Library, LoginRequest, LoginResponse, NewUser,
-    Page, PasswordChange, PodcastResult, ProgressUpdate, ScanStatus, ServerInfo, Subscribe, User,
+    Page, PasswordChange, ProgressUpdate, ScanStatus, ServerInfo, User,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -204,15 +204,6 @@ pub async fn delete_user(id: &str) -> Result<(), String> {
 
 pub async fn change_password(change: &PasswordChange) -> Result<(), String> {
     post("/api/me/password", change).await.map(|_| ())
-}
-
-pub async fn search_podcasts(text: &str) -> Result<Vec<PodcastResult>, String> {
-    get(&format!("/api/podcasts/search?q={}", encode(text))).await
-}
-
-pub async fn subscribe(library_id: String, feed_url: String) -> Result<Item, String> {
-    let response = post("/api/podcasts", &Subscribe { library_id, feed_url }).await?;
-    response.json().await.map_err(|e| e.to_string())
 }
 
 fn media_address(path: &str) -> String {

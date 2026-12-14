@@ -1,4 +1,4 @@
-//! Music, podcasts and audiobooks: the queue, and the bar that controls it.
+//! Music and audiobooks: the queue, and the bar that controls it.
 //!
 //! In the apps the native engine (`app/audio`) plays the queue. In a browser
 //! an `<audio>` element does, one track at a time.

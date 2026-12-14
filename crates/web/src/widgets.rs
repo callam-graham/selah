@@ -11,14 +11,8 @@ use crate::{api, format};
 pub fn Poster(item: Item) -> impl IntoView {
     let initial: String = item.title.chars().find(|c| c.is_alphanumeric()).into_iter().collect();
     // These are shown without their own picture if the thing they belong to has one.
-    let inherits = matches!(
-        item.kind,
-        ItemKind::Track
-            | ItemKind::Season
-            | ItemKind::Episode
-            | ItemKind::PodcastEpisode
-            | ItemKind::AudiobookPart
-    );
+    let inherits =
+        matches!(item.kind, ItemKind::Track | ItemKind::Season | ItemKind::Episode | ItemKind::AudiobookPart);
     let failed = RwSignal::new(!(item.has_poster || inherits));
     let shape = match item.kind {
         ItemKind::Episode | ItemKind::HomeVideo => "poster wide",

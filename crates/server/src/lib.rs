@@ -6,7 +6,6 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod media;
-pub mod podcasts;
 pub mod scanner;
 pub mod store;
 pub mod web;

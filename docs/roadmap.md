@@ -22,7 +22,7 @@ started unless it says so.
 - Packed 24-bit output on ALSA (see [audio.md](audio.md)), and exclusive output
   on Windows and macOS.
 - Measuring loudness for files without ReplayGain tags.
-- Sleep timer and speed, for podcasts and audiobooks.
+- Sleep timer and speed, for audiobooks.
 - Media keys on the desktop (MPRIS).
 
 ## The library
@@ -31,7 +31,6 @@ started unless it says so.
 - Reading Jellyfin's and Kodi's `.nfo` files.
 - Sorting and filtering a library.
 - Artwork in the size the screen needs.
-- Downloading podcast episodes to the server on a schedule.
 - Watching the disk for changes, rather than scanning on a timer.
 
 ## The server

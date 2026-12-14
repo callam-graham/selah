@@ -24,9 +24,8 @@ become a component later.
 
 Hosts it contacts: `api.themoviedb.org`, `image.tmdb.org`, `api.tvmaze.com`,
 `static.tvmaze.com`, `musicbrainz.org`, `coverartarchive.org`, `archive.org`
-and its subdomains, `openlibrary.org`, `covers.openlibrary.org`,
-`itunes.apple.com`, and the hosts of subscribed podcasts. A native container
-gets the machine's network for this with `(host-network)`.
+and its subdomains, `openlibrary.org`, `covers.openlibrary.org`.
+A native container gets the machine's network for this with `(host-network)`.
 
 ## A service type
 

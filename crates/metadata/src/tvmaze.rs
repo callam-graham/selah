@@ -110,7 +110,7 @@ impl Providers {
         let mut out = ShowMetadata {
             show: Metadata {
                 title: Some(show.name),
-                overview: show.summary.as_deref().and_then(crate::feed::plain_text),
+                overview: show.summary.as_deref().and_then(crate::text::plain_text),
                 date: non_empty(show.premiered),
                 genres: show.genres,
                 rating: show.rating.and_then(|r| r.average),
@@ -123,7 +123,7 @@ impl Providers {
         let Some(embedded) = show.embedded else { return Ok(Some(out)) };
         for s in embedded.seasons {
             let season = Metadata {
-                overview: s.summary.as_deref().and_then(crate::feed::plain_text),
+                overview: s.summary.as_deref().and_then(crate::text::plain_text),
                 date: non_empty(s.premiere_date),
                 poster_url: poster(s.image),
                 ..Default::default()
@@ -135,7 +135,7 @@ impl Providers {
             let Some(number) = e.number else { continue };
             let episode = Metadata {
                 title: non_empty(e.name),
-                overview: e.summary.as_deref().and_then(crate::feed::plain_text),
+                overview: e.summary.as_deref().and_then(crate::text::plain_text),
                 date: non_empty(e.airdate),
                 rating: e.rating.and_then(|r| r.average),
                 poster_url: e.image.and_then(|i| i.medium.or(i.original)),

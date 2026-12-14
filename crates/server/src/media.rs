@@ -8,7 +8,7 @@ use anyhow::Context;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::TryStreamExt;
@@ -45,9 +45,6 @@ async fn file(
     request: Request,
 ) -> Result<Response> {
     let row = app.store.item(&id).await?.ok_or_else(Error::not_found)?;
-    if let Some(enclosure) = &row.enclosure {
-        return relay(&app, &enclosure.url, &enclosure.media, request.headers()).await;
-    }
     let file = row.file.ok_or_else(Error::not_found)?;
     let mime = HeaderValue::from_static(container_mime(&file.media));
     let mut response = serve(&file.path, request).await?;
@@ -60,33 +57,6 @@ async fn file(
 async fn serve(path: &FsPath, request: Request) -> Result<Response> {
     let response = ServeFile::new(path).oneshot(request).await.map_err(anyhow::Error::from)?;
     Ok(response.map(Body::new).into_response())
-}
-
-/// A podcast episode from its publisher, through this server.
-async fn relay(app: &AppState, url: &str, media: &MediaInfo, headers: &HeaderMap) -> Result<Response> {
-    let mut request = app.providers.http().get(url).header(header::ACCEPT_ENCODING, "identity");
-    for name in [header::RANGE, header::IF_RANGE] {
-        if let Some(value) = headers.get(&name) {
-            request = request.header(name, value);
-        }
-    }
-    let upstream = request.send().await.map_err(|e| {
-        tracing::info!("{}", e.without_url());
-        Error::bad_gateway("The podcast's publisher did not answer.")
-    })?;
-    let status = upstream.status();
-    if !(status.is_success() || status == StatusCode::RANGE_NOT_SATISFIABLE) {
-        return Err(Error::bad_gateway(format!("The podcast's publisher answered {status}.")));
-    }
-    let mut response = Response::builder().status(status);
-    for name in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::ETAG] {
-        if let Some(value) = upstream.headers().get(&name) {
-            response = response.header(name, value);
-        }
-    }
-    // Ours, not the publisher's: this is served from selah's own origin.
-    let response = response.header(header::CONTENT_TYPE, container_mime(media));
-    Ok(response.body(Body::from_stream(upstream.bytes_stream()))?)
 }
 
 pub struct Transcoder {

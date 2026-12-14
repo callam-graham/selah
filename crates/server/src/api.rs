@@ -7,15 +7,14 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use selah_protocol::{
     API_VERSION, ForgetDisk, Home, Item, ItemDetail, ItemKind, LatestRow, Library, LibraryKind, LoginRequest,
-    NewUser, Page, PasswordChange, PodcastResult, Progress, ProgressUpdate, ScanStatus, ServerInfo,
-    Subscribe, User,
+    NewUser, Page, PasswordChange, Progress, ProgressUpdate, ScanStatus, ServerInfo, User,
 };
 use serde::Deserialize;
 
+use crate::AppState;
 use crate::auth::{self, Admin, Auth};
 use crate::error::{Error, Result};
 use crate::store::now_ms;
-use crate::{AppState, podcasts};
 
 /// Less than this is not worth resuming.
 const RESUME_FROM_MS: u64 = 10_000;
@@ -39,9 +38,6 @@ pub fn routes() -> Router<AppState> {
         .route("/items/{id}/progress", post(progress))
         .route("/search", get(search))
         .route("/scan", get(scan_status).post(start_scan))
-        .route("/podcasts", post(subscribe))
-        .route("/podcasts/search", get(search_podcasts))
-        .route("/podcasts/{id}", delete(unsubscribe))
         .fallback(|| async { Error::not_found() })
 }
 
@@ -170,7 +166,6 @@ async fn home(State(app): State<AppState>, auth: Auth) -> Result<Json<Home>> {
             LibraryKind::Shows => &[ItemKind::Show],
             LibraryKind::Music => &[ItemKind::Album],
             LibraryKind::HomeVideos => &[ItemKind::HomeVideo],
-            LibraryKind::Podcasts => &[ItemKind::Podcast],
             LibraryKind::Audiobooks => &[ItemKind::Audiobook],
         };
         let rows = app.store.latest(&library.id, kinds, 20).await?;
@@ -254,31 +249,4 @@ async fn scan_status(State(app): State<AppState>, _: Admin) -> Json<ScanStatus> 
 async fn start_scan(State(app): State<AppState>, _: Admin) -> StatusCode {
     app.scanner.request();
     StatusCode::ACCEPTED
-}
-
-async fn search_podcasts(
-    State(app): State<AppState>,
-    _: Auth,
-    Query(query): Query<SearchQuery>,
-) -> Result<Json<Vec<PodcastResult>>> {
-    let found = app.providers.search_podcasts(&query.q).await;
-    found.map(Json).map_err(|e| Error::bad_gateway(format!("The podcast directory did not answer: {e}")))
-}
-
-async fn subscribe(
-    State(app): State<AppState>,
-    admin: Admin,
-    Json(new): Json<Subscribe>,
-) -> Result<Json<Item>> {
-    let library = app.library(&new.library_id).ok_or_else(Error::not_found)?;
-    if library.kind != LibraryKind::Podcasts {
-        return Err(Error::bad_request(format!("{} is not a library of podcasts.", library.name)));
-    }
-    let row = podcasts::subscribe(&app, &library.id, new.feed_url.trim()).await?;
-    Ok(Json(app.store.present(&admin.0.user.id, vec![row]).await?.remove(0)))
-}
-
-async fn unsubscribe(State(app): State<AppState>, _: Admin, Path(id): Path<String>) -> Result<StatusCode> {
-    podcasts::unsubscribe(&app, &id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }

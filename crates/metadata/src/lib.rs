@@ -6,16 +6,14 @@
 //! | TV | TMDB, or [TVmaze](https://www.tvmaze.com) without a key | |
 //! | Music | [MusicBrainz](https://musicbrainz.org) and the Cover Art Archive | none |
 //! | Audiobooks | [Open Library](https://openlibrary.org) | none |
-//! | Podcasts | the feed itself; search with Apple's directory | none |
 //!
 //! Every function returns `Ok(None)` when the site has no good match: a
 //! library with a gap in it is better than one with the wrong film in it.
 
-pub mod feed;
 mod matching;
 mod music;
 mod openlibrary;
-mod podcasts;
+mod text;
 mod tmdb;
 mod tvmaze;
 
@@ -38,11 +36,9 @@ pub const HOSTS: &[&str] = &[
     "archive.org and its subdomains (cover art)",
     "openlibrary.org",
     "covers.openlibrary.org",
-    "itunes.apple.com",
-    "the hosts of subscribed podcasts",
 ];
 
-/// No artwork or feed should be near this.
+/// No artwork or answer should be near this.
 const MAX_BODY: usize = 32 << 20;
 
 #[derive(Debug, thiserror::Error)]
@@ -108,7 +104,6 @@ pub struct Endpoints {
     pub cover_art: String,
     pub open_library: String,
     pub open_library_covers: String,
-    pub itunes: String,
 }
 
 impl Default for Endpoints {
@@ -121,7 +116,6 @@ impl Default for Endpoints {
             cover_art: "https://coverartarchive.org".into(),
             open_library: "https://openlibrary.org".into(),
             open_library_covers: "https://covers.openlibrary.org".into(),
-            itunes: "https://itunes.apple.com".into(),
         }
     }
 }
@@ -153,11 +147,6 @@ impl Providers {
             at,
             musicbrainz_next: Mutex::new(Instant::now()),
         })
-    }
-
-    /// The client, for streaming podcast episodes.
-    pub fn http(&self) -> &Client {
-        &self.http
     }
 
     pub async fn movie(&self, query: Query<'_>) -> Result<Option<Metadata>> {
