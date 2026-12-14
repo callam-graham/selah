@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -103,3 +104,32 @@ jobs:
         with:
           name: selah-debug-apk
           path: app/tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+
+  # Packed on every run, to know that it works; attached only for a tag, and
+  # only when everything above has passed.
+  release:
+    runs-on: ubuntu-latest
+    needs: [server, app, android]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: selah-server
+          path: built
+      - run: scripts/release-files.sh built/target/x86_64-unknown-linux-musl/release/selah-server built/crates/web/dist release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          retention-days: 7
+      # Files that are there already are not replaced: ruix pins their checksums.
+      - if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -f "release/selah-web-${TAG#v}.tar.gz" || { echo "$TAG is not the version in Cargo.toml"; exit 1; }
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --draft --title "selah ${TAG#v}" --generate-notes
+          gh release upload "$TAG" release/*

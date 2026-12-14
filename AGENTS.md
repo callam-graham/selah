@@ -55,7 +55,7 @@ in its last section, not into a workaround.
 | `crates/` | The server's workspace: `protocol`, `media`, `metadata`, `server`, `web` |
 | `app/` | A separate workspace: `audio` (the engine) and `tauri` (desktop and Android) |
 | `docs/` | Also [the library layout](docs/library-layout.md) and [the roadmap](docs/roadmap.md) |
-| `scripts/` | `dev-media.sh` makes a small library of every kind; `dev-server.sh` serves it |
+| `scripts/` | `dev-media.sh` makes a small library of every kind; `dev-server.sh` serves it; `release-files.sh` packs a release |
 
 ## Commands
 
@@ -70,4 +70,6 @@ scripts/dev-media.sh && scripts/dev-server.sh # http://127.0.0.1:8420, admin / "
 ```
 
 `.github/workflows/ci.yml` runs all of this, and builds the static server and
-the Android app.
+the Android app. For a tag `vVERSION` it also attaches the server and the web
+interface to the release, where ruix's recipe fetches the latter: never replace
+a file of a release.

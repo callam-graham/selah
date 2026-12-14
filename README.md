@@ -26,7 +26,10 @@ container, but runs on any Linux: see [docs/ruix.md](docs/ruix.md).
 
 ## Try it
 
-With Rust 1.98 or newer, and [Trunk](https://trunkrs.dev) for the web interface:
+[A release](https://github.com/callam-graham/selah/releases) has the server as
+one static program for x86_64 Linux, and the web interface to unpack and give to
+`--web`. To build them instead, with Rust 1.98 or newer, and
+[Trunk](https://trunkrs.dev) for the web interface:
 
 ```sh
 rustup target add wasm32-unknown-unknown

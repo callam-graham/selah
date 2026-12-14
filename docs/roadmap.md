@@ -49,4 +49,4 @@ started unless it says so.
 
 ## ruix
 
-- The package recipe and the service in a ruix channel: see [ruix.md](ruix.md).
+- Running it on a real machine: see [ruix.md](ruix.md).

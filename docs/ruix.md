@@ -20,57 +20,43 @@ become a component later.
 | Signals | Ends within three seconds of SIGTERM, even while streaming |
 | Logs | Standard error, one line for each event. `SELAH_LOG=debug` for more |
 | Cryptography | rustls with aws-lc-rs, which prefers X25519MLKEM768. Passwords: Argon2id |
-| Build | `cargo build --release --locked -p selah-server`; no network, no Node. The web interface is a separate archive of static files for `--web` |
+| Build | `cargo build --release --locked -p selah-server`; no network, no Node. The web interface is a separate archive of static files for `--web`, attached to each release |
 
 Hosts it contacts: `api.themoviedb.org`, `image.tmdb.org`, `api.tvmaze.com`,
 `static.tvmaze.com`, `musicbrainz.org`, `coverartarchive.org`, `archive.org`
 and its subdomains, `openlibrary.org`, `covers.openlibrary.org`.
 A native container gets the machine's network for this with `(host-network)`.
 
-## A service type
+It needs CA certificates to start, even with `--offline`: `SSL_CERT_FILE`
+names them where `/etc/ssl` is empty, as in a ruix container.
 
-This belongs in the channel that deploys selah, with a package made by
-`cargo-package` from a tagged release. It has not been deployed yet.
+## The package and the service
+
+They are in the ruix channel, as `scheme/lib/selah.scm` and
+`scheme/lib/services/selah.scm`, and pin a release: the server is built there
+from the tag's source, and the web interface is the release's
+`selah-web-VERSION.tar.gz`. A machine says:
 
 ```scheme
-(define (selah-configuration media) (list "selah" media))
-
-(define selah-service-type
-  (service-type
-   "selah"
-   (list
-    (service-extension steelman-root-service-type
-      (lambda (c)
-        (list (steelman-service "selah"
-                (list (file-append "selah-0.1.0" "/bin/selah-server")
-                      "--listen" "unix:/run/selah/http.sock"
-                      "--data" "/var/lib/selah"
-                      "--web" (file-append "selah-web-0.1.0" "/share/selah-web")
-                      "--admin-password-file" "/run/secrets/selah/admin"
-                      "--tmdb-key-file" "/run/secrets/selah/tmdb"
-                      "--library" (string-append "movies=" (cadr c) "/Movies")
-                      "--library" (string-append "shows=" (cadr c) "/Shows")
-                      "--library" (string-append "music=" (cadr c) "/Music"))
-                (user "selah")
-                (writable-paths "/run/selah" "/var/lib/selah")
-                (secrets "/run/secrets/selah/admin" "/run/secrets/selah/tmdb")
-                (container (readable-paths (cadr c))
-                           (host-network)
-                           (memory-limit-mib 2048)
-                           (task-limit 256))))))
-    (service-extension account-service-type
-      (lambda (c) (list (user-group "selah" 991)
-                        (user-account "selah" 991 "selah" "/var/empty"))))
-    (service-extension activation-service-type
-      (lambda (c) (list (create-directory "/run/selah" 493 (owner "selah") (group "selah"))
-                        (create-directory "/var/lib/selah" 448 (owner "selah") (group "selah")))))
-    (service-extension secret-service-type
-      (lambda (c) (list (secret "/run/secrets/selah/admin" "selah" "selah" 256)
-                        (secret "/run/secrets/selah/tmdb" "selah" "selah" 256)))))
-   (%refuse-extensions "selah")
-   (%refuse-extensions "selah")
-   (list)))
+(service selah-service-type
+         (selah-configuration
+          (list (selah-library "movies" "/srv/media/Movies")
+                (selah-library "shows" "/srv/media/Shows")
+                (selah-library "music" "/srv/media/Music"))
+          (selah-tmdb-key)))
+(service reverse-proxy-service-type
+         (reverse-proxy-configuration
+          (list (proxy-route "media.example.org" (unix-backend "/run/selah" "http.sock")))))
 ```
+
+with its package, `selah`, in the system's `definitions`, and the secrets
+`selah/admin` and `selah/tmdb` sent by `ruix deploy --secrets`.
+`scheme/systems/media.scm` there is a whole machine. It has not been deployed yet.
+
+For a new version, change the version and both hashes in `selah.scm` and
+`services/selah.scm`, and generate the list of crates again with
+`ruix import crates`. `ruix lint --cve --cargo-lock Cargo.lock` has three
+findings, in crates that only a WebAssembly build of SurrealDB would use.
 
 ## What selah needs from ruix
 
